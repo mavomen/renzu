@@ -1,13 +1,34 @@
-# cargo-deny configuration for the Renzu repository.
-# Required by the `cargo-deny` CI job (.github/workflows/ci.yml).
-# See https://github.com/EmbarkStudios/cargo-deny for documentation.
+[graph]
+all-features = true
 
-[version]
-version = 1
+[advisories]
+version = 2
+ignore = []
 
-[[check]]
-deny = []
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+  "MPL-2.0",
+  "OpenSSL",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
 
-[[check.vulnerability]]
-fix = true
-audit = true
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
