@@ -3,7 +3,13 @@ all-features = true
 
 [advisories]
 version = 2
-ignore = []
+# Narrow, reviewed ignores only. Prefer dependency updates over ignores.
+ignore = [
+  # RUSTSEC-2026-0542: humantime is unmaintained (transitive via
+  # console-subscriber, optional `profiling` feature only). No safe upgrade is
+  # available upstream. Review when console-subscriber drops humantime.
+  "RUSTSEC-2026-0542",
+]
 
 [licenses]
 version = 2

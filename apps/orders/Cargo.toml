@@ -18,13 +18,13 @@ thiserror = { workspace = true }
 tower-http = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["rt-tokio", "experimental_trace_batch_span_processor_with_async_runtime", "experimental_logs_batch_log_processor_with_async_runtime"] }
-opentelemetry-otlp = { workspace = true }
+opentelemetry-otlp = { workspace = true, default-features = false, features = ["http-proto", "metrics", "reqwest-client", "reqwest-rustls", "trace", "logs"] }
 opentelemetry-http = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true }
 opentelemetry-prometheus = { workspace = true }
 prometheus = { workspace = true }
-console-subscriber = { version = "0.1", optional = true }
+console-subscriber = { version = "0.5", optional = true }
 tower = { workspace = true }
 
 [dev-dependencies]
