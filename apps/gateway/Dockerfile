@@ -10,7 +10,7 @@ RUN mkdir -p apps/orders/src apps/gateway/src && \
     cargo build --release --bin gateway 2>/dev/null || true
 COPY . .
 RUN cargo build --release --bin gateway
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r renzu && useradd -r -g renzu -d /app -s /sbin/nologin renzu
 COPY --from=builder /app/target/release/gateway /usr/local/bin/gateway
