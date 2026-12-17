@@ -986,3 +986,85 @@ fn diagnose_text_and_json_unknown_run_exit_one() {
         );
     }
 }
+
+#[test]
+fn version_flags_print_package_version() {
+    for flag in ["--version", "-V"] {
+        let output = renzu().arg(flag).output().expect("execute renzu");
+        assert_eq!(output.status.code(), Some(0));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).is_empty(),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("renzu 0.0.0"), "{flag}: {stdout}");
+    }
+}
+
+#[test]
+fn version_command_text_has_stable_markers() {
+    let output = renzu().arg("version").output().expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for marker in [
+        "renzu 0.0.0",
+        "report schema version: 1",
+        "cli output schema version: 1",
+    ] {
+        assert!(stdout.contains(marker), "text missing {marker:?}: {stdout}");
+    }
+    match renzu::BUILD_METADATA {
+        Some(metadata) => assert!(
+            stdout.contains(&format!("build metadata: {metadata}")),
+            "text missing build metadata: {stdout}"
+        ),
+        None => assert!(
+            !stdout.contains("build metadata:"),
+            "unexpected build metadata: {stdout}"
+        ),
+    }
+}
+
+#[test]
+fn version_command_json_has_stable_envelope() {
+    let output = renzu()
+        .args(["version", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid version JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["version"], "0.0.0");
+    assert_eq!(value["report_schema_version"], 1);
+    assert_eq!(value["cli_output_schema_version"], 1);
+    match renzu::BUILD_METADATA {
+        Some(metadata) => assert_eq!(value["build_metadata"], metadata),
+        None => assert!(value["build_metadata"].is_null()),
+    }
+}
+
+#[test]
+fn version_command_works_with_invalid_config() {
+    let dir = temp_config_dir();
+    let config_path = dir.join("invalid.json");
+    fs::write(&config_path, "{not json").expect("write invalid config");
+
+    let output = renzu()
+        .env("RENZU_CONFIG_FILE", &config_path)
+        .arg("version")
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "version should not depend on config: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("renzu 0.0.0"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

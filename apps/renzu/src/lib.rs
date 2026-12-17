@@ -29,6 +29,46 @@ pub mod telemetry;
 /// file's own `schema_version` field.
 pub const CLI_OUTPUT_SCHEMA_VERSION: u32 = 1;
 
+/// Package version of the `renzu` CLI.
+///
+/// This is `0.0.0` until a maintainer approves a release.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Optional build metadata supplied at compile time with `RENZU_BUILD_METADATA`.
+///
+/// No `build.rs` is needed: an unset variable yields `None`, and version output
+/// remains stable in that case.
+pub const BUILD_METADATA: Option<&str> = option_env!("RENZU_BUILD_METADATA");
+
+/// Stable JSON envelope for `renzu version --json`.
+#[derive(Debug, serde::Serialize)]
+pub struct VersionOutput {
+    /// CLI output schema version for this envelope.
+    pub schema_version: u32,
+    /// Package version of the `renzu` CLI.
+    pub version: &'static str,
+    /// On-disk report schema version supported by this CLI.
+    pub report_schema_version: u32,
+    /// CLI JSON output envelope version.
+    pub cli_output_schema_version: u32,
+    /// Optional compile-time build metadata.
+    pub build_metadata: Option<&'static str>,
+}
+
+/// Render version information as deterministic human-readable text.
+///
+/// Labels and their order are part of the v1 output contract.
+pub fn render_version_text(output: &VersionOutput) -> String {
+    let mut text = format!(
+        "renzu {}\nreport schema version: {}\ncli output schema version: {}\n",
+        output.version, output.report_schema_version, output.cli_output_schema_version
+    );
+    if let Some(metadata) = output.build_metadata {
+        text.push_str(&format!("build metadata: {metadata}\n"));
+    }
+    text
+}
+
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -46,6 +86,7 @@ use tokio::runtime::Runtime;
 #[derive(Debug, Parser)]
 #[command(name = "renzu")]
 #[command(about = "Renzu developer CLI")]
+#[command(version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -201,6 +242,12 @@ enum Command {
         /// Whether telemetry was enabled during measurement (for comparison).
         #[arg(long, default_value = "true")]
         telemetry_on: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Print the CLI version and supported schema versions.
+    Version {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value = "false")]
         json: bool,
@@ -526,6 +573,14 @@ where
         }
     };
 
+    // Version information is independent of configuration: it must work even
+    // when a config file is missing or invalid. Clap's `--version` flag is
+    // handled during parsing; this covers the explicit `version` subcommand.
+    if let Command::Version { json } = &cli.command {
+        let json = *json;
+        return run_or_report(|| version_command(json));
+    }
+
     // Load configuration at startup so validation errors surface immediately
     // for every command, before any handler runs.
     let config = match config::Config::load() {
@@ -647,10 +702,33 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 json,
             )
         }),
+        Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),
         },
     }
+}
+
+/// Print version and schema information to stdout.
+///
+/// Text is the default; `--json` prints a versioned JSON envelope using the
+/// A-04 per-command output pattern.
+fn version_command(json: bool) -> Result<ExitCode, CliError> {
+    let output = VersionOutput {
+        schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+        version: VERSION,
+        report_schema_version: report::REPORT_SCHEMA_VERSION,
+        cli_output_schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+        build_metadata: BUILD_METADATA,
+    };
+    if json {
+        let json_str = serde_json::to_string_pretty(&output)
+            .map_err(|e| CliError::Internal(format!("serialize version: {e}")))?;
+        println!("{json_str}");
+    } else {
+        print!("{}", render_version_text(&output));
+    }
+    Ok(ExitCode::from(0))
 }
 
 /// Run a command handler, reporting any error on stderr, and return its exit code.
@@ -1432,6 +1510,31 @@ mod tests {
             result.is_err(),
             "kubectl status should error in test env: {:?}",
             result.ok()
+        );
+    }
+
+    #[test]
+    fn render_version_text_includes_optional_build_metadata() {
+        let output = VersionOutput {
+            schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+            version: VERSION,
+            report_schema_version: report::REPORT_SCHEMA_VERSION,
+            cli_output_schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+            build_metadata: Some("test-build"),
+        };
+        let text = render_version_text(&output);
+        assert!(text.contains("renzu 0.0.0"), "{text}");
+        assert!(text.contains("report schema version: 1"), "{text}");
+        assert!(text.contains("cli output schema version: 1"), "{text}");
+        assert!(text.contains("build metadata: test-build"), "{text}");
+
+        let without = VersionOutput {
+            build_metadata: None,
+            ..output
+        };
+        assert!(
+            !render_version_text(&without).contains("build metadata:"),
+            "{text}"
         );
     }
 
