@@ -10,11 +10,11 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-01: Define v0.1 scope (ADR/PRD delta). [PROPOSED] [PLANNED]** — recommended first task. Approve and set to `IN_PROGRESS` before implementation, or name a different single A-task.
+- [ ] **A-04 confirmation: review evidence below and decide whether to merge `feat/stabilize-cli-report-contract`; then approve one next A-task (suggest A-14: `renzu version`).**
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
-> All tasks below are `[PROPOSED] [PLANNED]`. Select exactly one task to approve and mark `[IN_PROGRESS]` before implementation.
+> All tasks below are `[PROPOSED] [PLANNED]` unless marked otherwise. Select exactly one task to approve and mark `[IN_PROGRESS]` before implementation.
 
 - [x] **A-01: Define v0.1 scope (ADR/PRD delta). [DONE]**
   - Goal: declare the product as a portable local observability lab kit (not a production platform); define supported workflow, supported environment, and explicit non-goals.
@@ -35,11 +35,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-01 (supported-environment wording), A-07 (config contract) recommended, A-08 (preflight diagnostics) recommended.
   - Acceptance criteria: clean-machine quickstart documented and smoke-tested; readiness wait is bounded/actionable; output includes next actions/URLs; no hidden local assumptions.
 
-- [ ] **A-04: Stabilize CLI/report contract. [PROPOSED] [PLANNED]**
-  - Goal: versioned report schema, documented exit codes, stable JSON/text output for `report`/`compare`/`diagnose`/`verify`.
-  - Files to touch: `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/tests/cli.rs`, report/schema tests/fixtures, `README.md`, `docs/` (contract/schema note).
+- [ ] **A-04: Stabilize CLI/report contract. [APPROVED] [IMPLEMENTED — PROPOSED DONE, awaiting maintainer confirmation]**
+  - Goal: versioned report schema, documented exit codes, stable JSON/text output for `report`/`compare`/`diagnose`. `verify`, `doctor`, and global `--output json|text` remain out of scope (A-02/A-08/A-19).
+  - Files touched: `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/lib.rs`, `apps/renzu/src/telemetry.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/decisions/0011-cli-report-contract.md`, `docs/FEATURES.md`. The CLI lives in `lib.rs`; there is no `cli.rs`.
   - Dependencies: A-01 recommended (compatibility expectations).
   - Acceptance criteria: schema version field and compatibility rules documented; exit codes documented; JSON/text output stable and tested (including failure/unknown-run paths); existing report readers updated or explicitly versioned.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (all unit, CLI integration, and E2E-crate tests; 0 failed). `./scripts/ci-local.sh` result pending at the time of this note; see completion report for final status. Branch: `feat/stabilize-cli-report-contract`.
 
 - [ ] **A-05: Release artifacts (maintainer-approved). [PROPOSED] [PLANNED]**
   - Goal: reproducible CLI binaries plus checksums; container image publish workflow; release notes/checklist. No version bump/tag beyond explicit approval.

@@ -8,7 +8,7 @@
 use crate::loadgen::{CompletionStatus, LoadTestResult, Workload};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Reports directory: `RENZU_REPORTS_DIR` or `./reports`.
@@ -63,8 +63,12 @@ pub struct LatencyReport {
     pub p99_ms: f64,
 }
 
-/// Current report schema version.
-const REPORT_SCHEMA_VERSION: u32 = 1;
+/// Current on-disk report schema version.
+///
+/// This value is written to [`RunReport::schema_version`] and is the only
+/// version accepted by [`read_report`]. The CLI output schema version is
+/// versioned independently in `crate::CLI_OUTPUT_SCHEMA_VERSION`.
+pub const REPORT_SCHEMA_VERSION: u32 = 1;
 
 /// Diagnostic report for a single experiment run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,18 +263,85 @@ pub fn write_report(report: &RunReport) -> std::io::Result<()> {
 
 /// Read a report from `<reports_dir>/<run-id>.json`.
 ///
+/// Reports with a `schema_version` other than [`REPORT_SCHEMA_VERSION`] are
+/// rejected with `InvalidData` and an actionable message.
+///
 /// # Errors
-/// Returns an [`std::io::Error`] if the file does not exist or cannot be
-/// read/parsed.
+/// Returns an [`std::io::Error`] if the file does not exist, cannot be read or
+/// parsed, or uses an unsupported schema version.
 pub fn read_report(run_id: &str) -> std::io::Result<RunReport> {
     let path = reports_dir().join(format!("{run_id}.json"));
     let json = fs::read_to_string(&path)?;
-    serde_json::from_str(&json).map_err(|e| {
+    let report: RunReport = serde_json::from_str(&json).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("parse report {path:?}: {e}"),
         )
-    })
+    })?;
+    validate_schema_version(&report, &path)?;
+    Ok(report)
+}
+
+/// Reject reports whose schema version this CLI does not support.
+fn validate_schema_version(report: &RunReport, path: &Path) -> std::io::Result<()> {
+    if report.schema_version == REPORT_SCHEMA_VERSION {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!(
+            "unsupported report schema_version {} in {}: supported version is {}; \
+             regenerate the report with this renzu CLI or upgrade renzu",
+            report.schema_version,
+            path.display(),
+            REPORT_SCHEMA_VERSION
+        ),
+    ))
+}
+
+/// Render a report as deterministic human-readable text.
+///
+/// Labels and their order are part of the v1 text output contract; values come
+/// from the report itself.
+pub fn render_text(report: &RunReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Report for run {}\n", report.run_id));
+    out.push_str(&format!("  schema version:    {}\n", report.schema_version));
+    out.push_str(&format!("  scenario:          {}\n", report.scenario));
+    out.push_str(&format!(
+        "  completion:        {:?}\n",
+        report.completion_status
+    ));
+    out.push_str(&format!("  duration:          {}s\n", report.duration_secs));
+    out.push_str(&format!(
+        "  requests:          {} total, {} successful, {} failed\n",
+        report.counts.total, report.counts.successful, report.counts.failed
+    ));
+    out.push_str(&format!(
+        "  throughput:        {:.2} req/s\n",
+        report.throughput_rps
+    ));
+    out.push_str(&format!(
+        "  latency p50:       {:.2} ms\n",
+        report.latency.p50_ms
+    ));
+    out.push_str(&format!(
+        "  latency p95:       {:.2} ms\n",
+        report.latency.p95_ms
+    ));
+    out.push_str(&format!(
+        "  latency p99:       {:.2} ms\n",
+        report.latency.p99_ms
+    ));
+    out.push_str(&format!(
+        "  telemetry refs:    {}\n",
+        report.telemetry_references.len()
+    ));
+    out.push_str(&format!("  warnings:          {}\n", report.warnings.len()));
+    for warning in &report.warnings {
+        out.push_str(&format!("    - {warning}\n"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -467,5 +538,78 @@ mod tests {
             let err = read_report("does-not-exist").unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         });
+    }
+
+    #[test]
+    fn report_schema_version_is_public_v1() {
+        assert_eq!(REPORT_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn read_report_rejects_unsupported_schema_version() {
+        with_temp_reports_dir(|| {
+            let report = build_report(
+                "bad-version",
+                &sample_result(),
+                CompletionStatus::Complete,
+                "2026-01-01T00:00:00Z".to_string(),
+            );
+            let mut value = serde_json::to_value(&report).expect("serialize report");
+            value["schema_version"] = serde_json::json!(2);
+            fs::write(
+                reports_dir().join("bad-version.json"),
+                serde_json::to_string_pretty(&value).expect("serialize json"),
+            )
+            .expect("write report");
+
+            let err = read_report("bad-version").unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+            let message = err.to_string();
+            assert!(
+                message.contains("unsupported report schema_version 2"),
+                "{message}"
+            );
+            assert!(message.contains("supported version is 1"), "{message}");
+            assert!(message.contains("upgrade renzu"), "{message}");
+        });
+    }
+
+    #[test]
+    fn read_report_rejects_corrupt_json() {
+        with_temp_reports_dir(|| {
+            fs::write(reports_dir().join("corrupt.json"), "{not json").expect("write report");
+            let err = read_report("corrupt").unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+            assert!(
+                err.to_string().contains("parse report"),
+                "{}",
+                err.to_string()
+            );
+        });
+    }
+
+    #[test]
+    fn render_text_has_stable_keys() {
+        let report = build_report(
+            "text-run",
+            &sample_result(),
+            CompletionStatus::Complete,
+            "2026-01-01T00:00:00Z".to_string(),
+        );
+        let text = render_text(&report);
+        for marker in [
+            "Report for run text-run",
+            "schema version:    1",
+            "scenario:          baseline",
+            "completion:        Complete",
+            "requests:          100 total, 95 successful, 5 failed",
+            "throughput:        10.00 req/s",
+            "latency p95:       20.00 ms",
+            "telemetry refs:    0",
+            "warnings:          1",
+            "missing telemetry",
+        ] {
+            assert!(text.contains(marker), "text missing {marker:?}: {text}");
+        }
     }
 }

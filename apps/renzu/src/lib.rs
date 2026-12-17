@@ -22,6 +22,13 @@ mod slo;
 mod target;
 pub mod telemetry;
 
+/// Current schema version for versioned CLI JSON output envelopes.
+///
+/// This is independent of the on-disk report schema version and applies to
+/// `compare --json` and `diagnose --json`. `report --json` carries the report
+/// file's own `schema_version` field.
+pub const CLI_OUTPUT_SCHEMA_VERSION: u32 = 1;
+
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -115,6 +122,9 @@ enum Command {
     Report {
         /// Run identifier to report on.
         run_id: String,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
     },
     /// Compare two saved experiment reports and print metric deltas.
     Compare {
@@ -122,6 +132,9 @@ enum Command {
         left: String,
         /// Identifier of the run to compare against the baseline.
         right: String,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
     },
     /// Check SLA compliance for a saved experiment run.
     Sli {
@@ -498,7 +511,8 @@ struct ServiceStatus {
 /// Run the `renzu` CLI with the given command-line arguments.
 ///
 /// Returns an `ExitCode` suitable for passing to `std::process::exit`.
-/// Help is written to stdout; usage errors are written to stderr.
+/// Command results and help are written to stdout; command errors and
+/// structured logs are written to stderr.
 pub fn run<I, T>(args: I) -> ExitCode
 where
     I: IntoIterator<Item = T>,
@@ -587,8 +601,10 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             concurrency,
             url,
         } => run_or_report(|| load_test(scenario, duration, rate, concurrency, url)),
-        Command::Report { run_id } => run_or_report(move || report_command(run_id)),
-        Command::Compare { left, right } => run_or_report(move || compare_command(left, right)),
+        Command::Report { run_id, json } => run_or_report(move || report_command(&run_id, json)),
+        Command::Compare { left, right, json } => {
+            run_or_report(move || compare_command(&left, &right, json))
+        }
         Command::Sli {
             run_id,
             availability_target,
@@ -943,40 +959,48 @@ fn load_test(
 
 /// Read a saved experiment report and print it to stdout.
 ///
-/// Unknown run IDs produce an [`CliError::Orchestration`] (exit 1); the
-/// failure is never silently reported as success.
-fn report_command(run_id: String) -> Result<ExitCode, CliError> {
-    match report::read_report(&run_id) {
+/// Text is the default; `--json` prints the report's stored JSON including its
+/// `schema_version`. Read failures produce an [`CliError::Orchestration`]
+/// (exit 1); the failure is never silently reported as success.
+fn report_command(run_id: &str, json: bool) -> Result<ExitCode, CliError> {
+    match report::read_report(run_id) {
         Ok(report) => {
-            let json = serde_json::to_string_pretty(&report)
-                .map_err(|e| CliError::Internal(format!("serialize report: {e}")))?;
-            println!("{json}");
+            if json {
+                let json_str = serde_json::to_string_pretty(&report)
+                    .map_err(|e| CliError::Internal(format!("serialize report: {e}")))?;
+                println!("{json_str}");
+            } else {
+                print!("{}", report::render_text(&report));
+            }
             Ok(ExitCode::from(0))
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err(CliError::Orchestration(format!("unknown run id: {run_id}")))
-        }
-        Err(err) => Err(CliError::Orchestration(format!(
-            "failed to read report {run_id}: {err}"
-        ))),
+        Err(err) => Err(report_read_error(run_id, err)),
     }
 }
 
 /// Compare two saved experiment reports and print a delta table to stdout.
 ///
-/// Unknown run IDs produce an [`CliError::Orchestration`] (exit 1); the
-/// failure is never silently reported as success.
-fn compare_command(left: String, right: String) -> Result<ExitCode, CliError> {
-    match compare::compare(&left, &right) {
+/// Text is the default; `--json` prints a versioned JSON envelope. Unknown or
+/// unreadable run IDs produce an [`CliError::Orchestration`] (exit 1); the
+/// failure is never silently reported as success. Incompatible runs are still
+/// a successful comparison and are flagged in the output.
+fn compare_command(left: &str, right: &str, json: bool) -> Result<ExitCode, CliError> {
+    match compare::compare(left, right) {
         Ok(comparison) => {
-            compare::print_comparison(&comparison);
+            if json {
+                let json_str = compare::render_json(&comparison)
+                    .map_err(|e| CliError::Internal(format!("serialize comparison: {e}")))?;
+                println!("{json_str}");
+            } else {
+                compare::print_comparison(&comparison);
+            }
             Ok(ExitCode::from(0))
         }
         Err(err) => {
-            let run_id = if report::read_report(&left).is_err() {
-                &left
+            let run_id = if report::read_report(left).is_err() {
+                left
             } else {
-                &right
+                right
             };
             Err(report_read_error(run_id, err))
         }

@@ -1,7 +1,8 @@
 //! Structured logging initialization for the `renzu` CLI.
 //!
 //! Builds a tracing subscriber that emits newline-delimited JSON logs to
-//! stdout. Every log event carries `service.name`, `service.version` and
+//! stderr, keeping stdout reserved for command results. Every log event carries
+//! `service.name`, `service.version` and
 //! `environment` (from `RENZU_ENVIRONMENT`, default `local`) so they can be
 //! queried and correlated without a log backend. `RENZU_LOG_LEVEL` controls
 //! verbosity via [`EnvFilter`].
@@ -156,6 +157,7 @@ impl Telemetry {
         let fmt_layer = tracing_subscriber::fmt::layer()
             .json()
             .event_format(ServiceFields)
+            .with_writer(std::io::stderr)
             .with_filter(env_filter);
 
         tracing_subscriber::registry()
@@ -163,12 +165,9 @@ impl Telemetry {
             .try_init()
             .map_err(|e| format!("failed to install tracing subscriber: {e}"))?;
 
-        tracing::info!(
-            service.name = SERVICE_NAME,
-            environment = %environment(),
-            "telemetry initialized"
-        );
-
+        // No startup log: stdout is reserved for command results and stderr
+        // for command errors and genuine warnings (for example annotation
+        // export failures).
         Ok(Self(()))
     }
 }

@@ -9,6 +9,7 @@
 //! since a percentage delta is undefined in that case.
 
 use crate::report::RunReport;
+use serde::Serialize;
 use std::io;
 
 /// Result of comparing two experiment reports.
@@ -27,7 +28,7 @@ pub struct Comparison {
 }
 
 /// Absolute and percentage delta for a single metric.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct NumericDelta {
     pub baseline: f64,
     pub compared: f64,
@@ -36,7 +37,7 @@ pub struct NumericDelta {
 }
 
 /// All computed deltas between two reports.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Deltas {
     pub throughput_rps: NumericDelta,
     pub total: NumericDelta,
@@ -138,6 +139,39 @@ fn delta(baseline: f64, compared: f64) -> NumericDelta {
         absolute,
         percent,
     }
+}
+
+/// Machine-readable comparison result (CLI output schema v1).
+#[derive(Debug, Serialize)]
+pub struct ComparisonOutput<'a> {
+    /// CLI output schema version.
+    pub schema_version: u32,
+    /// Baseline run identifier.
+    pub left_run_id: &'a str,
+    /// Compared run identifier.
+    pub right_run_id: &'a str,
+    /// Whether the two runs are structurally comparable.
+    pub compatible: bool,
+    /// Reason for incompatibility, when the runs are not comparable.
+    pub incompatibility_reason: Option<&'a str>,
+    /// Computed metric deltas.
+    pub deltas: &'a Deltas,
+}
+
+/// Render a comparison as a stable JSON envelope.
+///
+/// # Errors
+/// Returns a [`serde_json::Error`] if the envelope cannot be serialized.
+pub fn render_json(comparison: &Comparison) -> Result<String, serde_json::Error> {
+    let output = ComparisonOutput {
+        schema_version: crate::CLI_OUTPUT_SCHEMA_VERSION,
+        left_run_id: &comparison.left.run_id,
+        right_run_id: &comparison.right.run_id,
+        compatible: comparison.compatible,
+        incompatibility_reason: comparison.incompatibility_reason.as_deref(),
+        deltas: &comparison.deltas,
+    };
+    serde_json::to_string_pretty(&output)
 }
 
 /// Print a human-readable comparison table to stdout.
@@ -349,5 +383,36 @@ mod tests {
         assert!(!comparison.compatible);
         let reason = comparison.incompatibility_reason.unwrap();
         assert!(reason.contains("workload differs"));
+    }
+
+    #[test]
+    fn render_json_has_versioned_stable_keys() {
+        let left = test_report("baseline", "rate", 20, 10.0, 100);
+        let right = test_report("baseline", "rate", 20, 12.0, 120);
+        let comparison = compare_reports(&left, &right);
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&comparison).expect("serialize comparison"))
+                .expect("parse comparison json");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["left_run_id"], "test-run");
+        assert_eq!(value["right_run_id"], "test-run");
+        assert_eq!(value["compatible"], true);
+        assert!(value["incompatibility_reason"].is_null());
+        assert_eq!(value["deltas"]["throughput_rps"]["absolute"], 2.0);
+        assert_eq!(value["deltas"]["total"]["absolute"], 20.0);
+    }
+
+    #[test]
+    fn render_json_marks_incompatible_runs() {
+        let left = test_report("baseline", "rate", 20, 10.0, 100);
+        let right = test_report("faulted", "rate", 20, 8.0, 80);
+        let comparison = compare_reports(&left, &right);
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&comparison).expect("serialize comparison"))
+                .expect("parse comparison json");
+        assert_eq!(value["compatible"], false);
+        assert!(value["incompatibility_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("scenario differs")));
     }
 }

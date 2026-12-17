@@ -67,6 +67,8 @@ pub struct Hypothesis {
 /// Result of diagnosing a single experiment run.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DiagnoseResult {
+    /// CLI output schema version for this envelope.
+    pub schema_version: u32,
     /// Run identifier.
     pub run_id: String,
     /// Scenario name.
@@ -86,6 +88,7 @@ pub fn diagnose(report: &RunReport) -> DiagnoseResult {
 
     if insufficient_data {
         return DiagnoseResult {
+            schema_version: crate::CLI_OUTPUT_SCHEMA_VERSION,
             run_id: report.run_id.clone(),
             scenario: report.scenario.clone(),
             hypotheses,
@@ -263,6 +266,7 @@ pub fn diagnose(report: &RunReport) -> DiagnoseResult {
     });
 
     DiagnoseResult {
+        schema_version: crate::CLI_OUTPUT_SCHEMA_VERSION,
         run_id: report.run_id.clone(),
         scenario: report.scenario.clone(),
         hypotheses,
@@ -481,5 +485,17 @@ mod tests {
         let result = diagnose(&report);
         let first = result.hypotheses.first().unwrap();
         assert_eq!(first.confidence, Confidence::High);
+    }
+
+    #[test]
+    fn diagnose_result_json_has_schema_version() {
+        let report = make_report(100, 100, 50.0, 10.0, CompletionStatus::Complete);
+        let result = diagnose(&report);
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&result).expect("serialize diagnosis"))
+                .expect("parse diagnosis json");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["run_id"], "rt-1");
+        assert_eq!(value["insufficient_data"], false);
     }
 }
