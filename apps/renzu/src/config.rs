@@ -47,6 +47,12 @@ const DEFAULT_REGISTRY: &str = "ghcr.io/mavomen";
 /// Valid target environments.
 pub const VALID_TARGETS: &[&str] = &["local", "k8s"];
 
+/// Schema version of the resolved configuration contract.
+///
+/// This is reported by `renzu config validate` and `renzu version --json`. A-07
+/// defines it deliberately; earlier CLI contract work had no config schema.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
 /// Resolved, validated configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -79,17 +85,23 @@ pub enum ConfigError {
 }
 
 impl Config {
-    /// Load configuration from defaults, config file, and environment.
+    /// Load, resolve, and validate configuration.
     ///
     /// Precedence (lowest to highest): defaults < config file (`renzu.json`) <
     /// target-specific config file (`renzu.{target}.json`) < environment
-    /// variables (`RENZU_*`) < CLI flags. The config file is `renzu.json` in
-    /// the current working directory, or the path named by
-    /// `RENZU_CONFIG_FILE`. A missing default config file is not an error; a
-    /// missing explicitly-named file or a malformed file is.
-    pub fn load() -> Result<Config, ConfigError> {
-        let path = config_file_path();
-        let explicitly_set = std::env::var(CONFIG_FILE_ENV).is_ok();
+    /// variables (`RENZU_*`) < CLI flags. The config file path is the
+    /// `--config` flag, then `RENZU_CONFIG_FILE`, then `renzu.json` in the
+    /// current working directory. A missing default config file is not an
+    /// error; a missing explicitly-named file, a malformed file, or an invalid
+    /// resolved value is an error. Validation happens here so every command
+    /// except `version` sees only valid configuration.
+    pub fn load(
+        cli_config_file: Option<&Path>,
+        cli_target: Option<&str>,
+    ) -> Result<Config, ConfigError> {
+        let env_config_file = env_string(CONFIG_FILE_ENV);
+        let path = config_file_path(cli_config_file);
+        let explicitly_set = cli_config_file.is_some() || env_config_file.is_some();
 
         let base = if path.exists() {
             Some(read_config_file(&path)?)
@@ -99,7 +111,9 @@ impl Config {
             None
         };
 
-        let target = env_string("RENZU_TARGET")
+        let target = cli_target
+            .map(str::to_string)
+            .or_else(|| env_string("RENZU_TARGET"))
             .or_else(|| base.as_ref().and_then(|f| f.target.clone()))
             .unwrap_or_else(|| DEFAULT_TARGET.to_string());
 
@@ -109,15 +123,17 @@ impl Config {
         let target_path = path.with_file_name(&target_file_name);
         let target_overlay = if target_path.exists() {
             Some(read_config_file(&target_path)?)
-        } else if explicitly_set {
-            // If RENZU_CONFIG_FILE was explicitly set, a missing target overlay
-            // is not an error (it is optional); only the base file matters.
-            None
         } else {
             None
         };
 
-        Ok(Config {
+        // An unset TTL is derived by the runner: 300s for a standalone
+        // scenario, or workload duration + 60s (capped) for a load test.
+        let fault_ttl_seconds = env_u64("RENZU_FAULT_TTL_SECONDS")?
+            .or_else(|| target_overlay.as_ref().and_then(|f| f.fault_ttl_seconds))
+            .or_else(|| base.as_ref().and_then(|f| f.fault_ttl_seconds));
+
+        let config = Config {
             compose_file: env_string("RENZU_COMPOSE_FILE")
                 .map(PathBuf::from)
                 .or_else(|| target_overlay.as_ref().and_then(|f| f.compose_file.clone()))
@@ -129,10 +145,7 @@ impl Config {
                         .and_then(|f| f.fault_api_token.clone())
                 })
                 .or_else(|| base.as_ref().and_then(|f| f.fault_api_token.clone())),
-            fault_ttl_seconds: env_u64("RENZU_FAULT_TTL_SECONDS")
-                .or_else(|| target_overlay.as_ref().and_then(|f| f.fault_ttl_seconds))
-                .or_else(|| base.as_ref().and_then(|f| f.fault_ttl_seconds))
-                .or(Some(DEFAULT_FAULT_TTL_SECS)),
+            fault_ttl_seconds,
             target,
             kustomize_dir: env_string("RENZU_KUSTOMIZE_DIR")
                 .map(PathBuf::from)
@@ -176,7 +189,9 @@ impl Config {
                 .or_else(|| target_overlay.as_ref().and_then(|f| f.log_level.clone()))
                 .or_else(|| base.as_ref().and_then(|f| f.log_level.clone()))
                 .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
-        })
+        };
+        config.validate()?;
+        Ok(config)
     }
 
     /// Validate all resolved configuration values.
@@ -237,6 +252,7 @@ impl std::fmt::Display for Config {
     /// `fault_api_token` and `grafana_password` are always redacted and never
     /// printed in cleartext.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "config schema version: {CONFIG_SCHEMA_VERSION}")?;
         writeln!(f, "Config:")?;
         writeln!(
             f,
@@ -260,7 +276,7 @@ impl std::fmt::Display for Config {
             "  fault_ttl_seconds: {}",
             self.fault_ttl_seconds
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("{DEFAULT_FAULT_TTL_SECS} (default)"))
+                .unwrap_or_else(|| format!("{DEFAULT_FAULT_TTL_SECS} (derived)"))
         )?;
         writeln!(f, "  target: {}", self.target)?;
         writeln!(
@@ -301,12 +317,11 @@ pub enum ConfigCommand {
     Validate,
 }
 
-/// Resolve the config file path: `RENZU_CONFIG_FILE` > `renzu.json` in CWD.
-fn config_file_path() -> PathBuf {
-    std::env::var(CONFIG_FILE_ENV)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
+/// Resolve the config file path: `--config` > `RENZU_CONFIG_FILE` > `renzu.json` in CWD.
+fn config_file_path(cli_override: Option<&Path>) -> PathBuf {
+    cli_override
+        .map(Path::to_path_buf)
+        .or_else(|| env_string(CONFIG_FILE_ENV).map(PathBuf::from))
         .unwrap_or_else(|| {
             std::env::current_dir()
                 .unwrap_or_default()
@@ -327,9 +342,17 @@ fn env_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// Read a `u64` environment variable, treating blank or non-numeric values as absent.
-fn env_u64(name: &str) -> Option<u64> {
-    env_string(name).and_then(|v| v.trim().parse::<u64>().ok())
+/// Read a `u64` environment variable, treating blank values as absent and
+/// reporting non-numeric values as actionable configuration errors.
+fn env_u64(name: &str) -> Result<Option<u64>, ConfigError> {
+    let Some(value) = env_string(name) else {
+        return Ok(None);
+    };
+    value
+        .trim()
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|e| ConfigError::Invalid(format!("{name} must be an integer: {e}")))
 }
 
 /// Optional fields deserialized from the JSON config file.
@@ -378,13 +401,13 @@ mod tests {
         let dir = unique_temp_dir();
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
-        let config = Config::load().expect("defaults should load");
+        let config = Config::load(None, None).expect("defaults should load");
         assert_eq!(config.compose_file, None);
         // tempo_url and log_level are config-exclusive env vars; defaults apply.
         assert_eq!(config.tempo_url, DEFAULT_TEMPO_URL);
         assert_eq!(config.log_level, DEFAULT_LOG_LEVEL);
-        // fault_ttl_seconds always resolves to Some (default 300 or env override).
-        assert!(config.fault_ttl_seconds.is_some());
+        // An unset fault TTL is derived by the runner, not stored in Config.
+        assert!(config.fault_ttl_seconds.is_none());
         // String fields always resolve to a non-empty value (defaults applied).
         assert!(!config.grafana_url.trim().is_empty());
         assert!(!config.reports_dir.trim().is_empty());
@@ -416,17 +439,42 @@ mod tests {
         );
         // With no RENZU_TARGET set, target defaults to "local" and renzu.k8s.json
         // is NOT loaded (target-specific file matches resolved target "local").
-        let config = Config::load().expect("config should load");
+        let config = Config::load(None, None).expect("config should load");
         assert_eq!(config.target, "local");
         assert_eq!(config.tempo_url, "http://tempo-file:9464");
         assert_eq!(config.registry, DEFAULT_REGISTRY);
 
         // With RENZU_TARGET=k8s, the k8s overlay should override base values.
         std::env::set_var("RENZU_TARGET", "k8s");
-        let config = Config::load().expect("target-specific config should load");
+        let config = Config::load(None, None).expect("target-specific config should load");
         assert_eq!(config.target, "k8s");
         assert_eq!(config.tempo_url, "http://tempo-k8s:9464");
         assert_eq!(config.registry, "ghcr.io/custom");
+
+        clear_env_vars();
+        let _ = std::env::set_current_dir(&prev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_target_overrides_env_and_config_target() {
+        let _guard = CONFIG_ENV_LOCK.lock().unwrap();
+        clear_env_vars();
+        let dir = unique_temp_dir();
+        let prev = std::env::current_dir().unwrap();
+        let _ = std::env::set_current_dir(&dir);
+        write_config_file(&dir, "renzu.json", r#"{"target":"local"}"#);
+        write_config_file(
+            &dir,
+            "renzu.k8s.json",
+            r#"{"tempo_url":"http://tempo-k8s:9464"}"#,
+        );
+        std::env::set_var("RENZU_TARGET", "local");
+
+        let config =
+            Config::load(None, Some("k8s")).expect("CLI target should resolve and validate");
+        assert_eq!(config.target, "k8s");
+        assert_eq!(config.tempo_url, "http://tempo-k8s:9464");
 
         clear_env_vars();
         let _ = std::env::set_current_dir(&prev);
@@ -480,7 +528,7 @@ mod tests {
         let _ = std::env::set_current_dir(&dir);
         std::env::set_var("RENZU_TEMPO_URL", "http://tempo:9464");
         std::env::set_var("RENZU_LOG_LEVEL", "debug");
-        let config = Config::load().expect("env overrides should load");
+        let config = Config::load(None, None).expect("env overrides should load");
         assert_eq!(config.tempo_url, "http://tempo:9464");
         assert_eq!(config.log_level, "debug");
         clear_env_vars();
@@ -500,10 +548,10 @@ mod tests {
             "renzu.json",
             r#"{"tempo_url":"http://tempo-file:9464","reports_dir":"./custom-reports","fault_ttl_seconds":60}"#,
         );
-        let config = Config::load().expect("config file should load");
+        let config = Config::load(None, None).expect("config file should load");
         assert_eq!(config.tempo_url, "http://tempo-file:9464");
-        // reports_dir / fault_ttl_seconds can be overridden by env vars owned by
-        // other modules, so only assert the config-exclusive tempo_url here.
+        assert_eq!(config.reports_dir, "./custom-reports");
+        assert_eq!(config.fault_ttl_seconds, Some(60));
         let _ = std::env::set_current_dir(&prev);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -521,7 +569,7 @@ mod tests {
             r#"{"tempo_url":"http://tempo-file:9464"}"#,
         );
         std::env::set_var("RENZU_TEMPO_URL", "http://tempo-env:9464");
-        let config = Config::load().expect("env should win over file");
+        let config = Config::load(None, None).expect("env should win over file");
         assert_eq!(config.tempo_url, "http://tempo-env:9464");
         clear_env_vars();
         let _ = std::env::set_current_dir(&prev);
@@ -536,7 +584,8 @@ mod tests {
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
         std::env::set_var("RENZU_CONFIG_FILE", "no-such-config.json");
-        let error = Config::load().expect_err("missing explicit config file should error");
+        let error =
+            Config::load(None, None).expect_err("missing explicit config file should error");
         assert!(
             matches!(error, ConfigError::NotFound(_)),
             "unexpected error: {error}"
@@ -554,7 +603,7 @@ mod tests {
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
         write_config_file(&dir, "renzu.json", "{not valid json");
-        let error = Config::load().expect_err("malformed config should error");
+        let error = Config::load(None, None).expect_err("malformed config should error");
         assert!(
             matches!(error, ConfigError::Malformed(_, _)),
             "unexpected error: {error}"
@@ -575,7 +624,7 @@ mod tests {
             "renzu.json",
             r#"{"tempo_url":"http://x","bogus_field":1}"#,
         );
-        let error = Config::load().expect_err("unknown fields should error");
+        let error = Config::load(None, None).expect_err("unknown fields should error");
         assert!(
             matches!(error, ConfigError::Malformed(_, _)),
             "unexpected error: {error}"
@@ -657,13 +706,22 @@ mod tests {
     }
 
     #[test]
+    fn display_includes_config_schema_version() {
+        let rendered = base_config().to_string();
+        assert!(
+            rendered.contains("config schema version: 1"),
+            "unexpected output: {rendered}"
+        );
+    }
+
+    #[test]
     fn config_file_path_defaults_to_renzu_json() {
         let _guard = CONFIG_ENV_LOCK.lock().unwrap();
         clear_env_vars();
         let dir = unique_temp_dir();
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
-        let path = config_file_path();
+        let path = config_file_path(None);
         assert_eq!(path, dir.join(DEFAULT_CONFIG_FILE));
         let _ = std::env::set_current_dir(&prev);
         let _ = std::fs::remove_dir_all(&dir);
@@ -672,8 +730,15 @@ mod tests {
     #[test]
     fn config_file_path_uses_env_override() {
         let _guard = CONFIG_ENV_LOCK.lock().unwrap();
-        std::env::set_var("RENZU_CONFIG_FILE", "/tmp/custom-config.json");
-        assert_eq!(config_file_path(), PathBuf::from("/tmp/custom-config.json"));
+        std::env::set_var("RENZU_CONFIG_FILE", "/tmp/env-config.json");
+        assert_eq!(
+            config_file_path(None),
+            PathBuf::from("/tmp/env-config.json")
+        );
+        assert_eq!(
+            config_file_path(Some(Path::new("/tmp/flag-config.json"))),
+            PathBuf::from("/tmp/flag-config.json")
+        );
         std::env::remove_var("RENZU_CONFIG_FILE");
     }
 
@@ -689,23 +754,96 @@ mod tests {
     }
 
     #[test]
-    fn env_u64_rejects_non_numeric() {
+    fn env_u64_reports_non_numeric_values() {
         let _guard = CONFIG_ENV_LOCK.lock().unwrap();
         std::env::set_var("RENZU_TEST_NUM", "not-a-number");
-        assert!(env_u64("RENZU_TEST_NUM").is_none());
+        let error = env_u64("RENZU_TEST_NUM").expect_err("non-numeric value should error");
+        assert!(
+            error.to_string().contains("RENZU_TEST_NUM"),
+            "unexpected error: {error}"
+        );
+        std::env::remove_var("RENZU_TEST_NUM");
+        std::env::set_var("RENZU_TEST_NUM", "   ");
+        assert!(env_u64("RENZU_TEST_NUM")
+            .expect("blank should be absent")
+            .is_none());
         std::env::remove_var("RENZU_TEST_NUM");
         std::env::set_var("RENZU_TEST_NUM", "42");
-        assert_eq!(env_u64("RENZU_TEST_NUM"), Some(42));
+        assert_eq!(
+            env_u64("RENZU_TEST_NUM").expect("numeric value should parse"),
+            Some(42)
+        );
         std::env::remove_var("RENZU_TEST_NUM");
+    }
+
+    #[test]
+    fn load_rejects_invalid_env_ttl() {
+        let _guard = CONFIG_ENV_LOCK.lock().unwrap();
+        clear_env_vars();
+        let dir = unique_temp_dir();
+        let prev = std::env::current_dir().unwrap();
+        let _ = std::env::set_current_dir(&dir);
+        std::env::set_var("RENZU_FAULT_TTL_SECONDS", "not-a-number");
+        let error = Config::load(None, None).expect_err("invalid env ttl should error");
+        assert!(
+            error.to_string().contains("RENZU_FAULT_TTL_SECONDS"),
+            "unexpected error: {error}"
+        );
+        clear_env_vars();
+        let _ = std::env::set_current_dir(&prev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_validates_resolved_values() {
+        let _guard = CONFIG_ENV_LOCK.lock().unwrap();
+        clear_env_vars();
+        let dir = unique_temp_dir();
+        let prev = std::env::current_dir().unwrap();
+        let _ = std::env::set_current_dir(&dir);
+        write_config_file(&dir, "renzu.json", r#"{"target":"production"}"#);
+        let error = Config::load(None, None).expect_err("invalid target should error");
+        assert!(
+            error.to_string().contains("target"),
+            "unexpected error: {error}"
+        );
+        clear_env_vars();
+        let _ = std::env::set_current_dir(&prev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_config_flag_overrides_env_file_path() {
+        let _guard = CONFIG_ENV_LOCK.lock().unwrap();
+        clear_env_vars();
+        let dir = unique_temp_dir();
+        let prev = std::env::current_dir().unwrap();
+        let _ = std::env::set_current_dir(&dir);
+        std::env::set_var("RENZU_CONFIG_FILE", "missing-env-config.json");
+        write_config_file(&dir, "flag-config.json", r#"{"tempo_url":"http://flag"}"#);
+        let config = Config::load(Some(Path::new("flag-config.json")), None)
+            .expect("flag config should win over env");
+        assert_eq!(config.tempo_url, "http://flag");
+        clear_env_vars();
+        let _ = std::env::set_current_dir(&prev);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn clear_env_vars() {
         for var in [
             "RENZU_CONFIG_FILE",
             "RENZU_COMPOSE_FILE",
+            "RENZU_FAULT_API_TOKEN",
+            "RENZU_FAULT_TTL_SECONDS",
             "RENZU_TARGET",
+            "RENZU_KUSTOMIZE_DIR",
             "RENZU_REGISTRY",
             "RENZU_TEMPO_URL",
+            "RENZU_GRAFANA_URL",
+            "RENZU_GRAFANA_USER",
+            "RENZU_GRAFANA_PASSWORD",
+            "RENZU_REPORTS_DIR",
+            "RENZU_ENVIRONMENT",
             "RENZU_LOG_LEVEL",
             "RENZU_TEST_BLANK",
             "RENZU_TEST_SET",

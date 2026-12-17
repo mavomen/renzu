@@ -83,8 +83,9 @@ pub fn compute_sli_for_run(
     run_id: &str,
     availability_target: f64,
     latency_target_ms: f64,
+    config: &crate::config::Config,
 ) -> io::Result<SliResult> {
-    let report = crate::report::read_report(run_id)?;
+    let report = crate::report::read_report(run_id, config)?;
     Ok(compute_sli(
         run_id,
         &report,

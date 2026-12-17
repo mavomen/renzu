@@ -49,6 +49,8 @@ pub struct VersionOutput {
     pub version: &'static str,
     /// On-disk report schema version supported by this CLI.
     pub report_schema_version: u32,
+    /// Resolved configuration schema version supported by this CLI.
+    pub config_schema_version: u32,
     /// CLI JSON output envelope version.
     pub cli_output_schema_version: u32,
     /// Optional compile-time build metadata.
@@ -60,8 +62,11 @@ pub struct VersionOutput {
 /// Labels and their order are part of the v1 output contract.
 pub fn render_version_text(output: &VersionOutput) -> String {
     let mut text = format!(
-        "renzu {}\nreport schema version: {}\ncli output schema version: {}\n",
-        output.version, output.report_schema_version, output.cli_output_schema_version
+        "renzu {}\nreport schema version: {}\ncli output schema version: {}\nconfig schema version: {}\n",
+        output.version,
+        output.report_schema_version,
+        output.cli_output_schema_version,
+        output.config_schema_version
     );
     if let Some(metadata) = output.build_metadata {
         text.push_str(&format!("build metadata: {metadata}\n"));
@@ -88,6 +93,11 @@ use tokio::runtime::Runtime;
 #[command(about = "Renzu developer CLI")]
 #[command(version)]
 struct Cli {
+    /// Path to the resolved config file.
+    ///
+    /// Overrides `RENZU_CONFIG_FILE` and `renzu.json` in the working directory.
+    #[arg(long, global = true, value_name = "PATH")]
+    config: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -102,39 +112,39 @@ enum Command {
     /// Bring up the local observability environment.
     Up {
         /// Target environment: `local` (Docker Compose) or `k8s`
-        /// (Kubernetes via Kustomize).
-        #[arg(long, default_value = "local")]
-        target: String,
+        /// (Kubernetes via Kustomize). Overrides the resolved config target.
+        #[arg(long)]
+        target: Option<String>,
         /// Path to the compose file.
         ///
-        /// Defaults to `compose.yaml` plus `compose.local.yaml` in the current
-        /// working directory, or the value of `RENZU_COMPOSE_FILE`.
+        /// Defaults to the resolved `compose_file` setting, then
+        /// `compose.yaml` plus `compose.local.yaml` in the working directory.
         #[arg(long)]
         compose_file: Option<PathBuf>,
     },
     /// Show the status of the local environment.
     Status {
         /// Target environment: `local` (Docker Compose) or `k8s`
-        /// (Kubernetes via Kustomize).
-        #[arg(long, default_value = "local")]
-        target: String,
+        /// (Kubernetes via Kustomize). Overrides the resolved config target.
+        #[arg(long)]
+        target: Option<String>,
         /// Path to the compose file.
         ///
-        /// Defaults to `compose.yaml` plus `compose.local.yaml` in the current
-        /// working directory, or the value of `RENZU_COMPOSE_FILE`.
+        /// Defaults to the resolved `compose_file` setting, then
+        /// `compose.yaml` plus `compose.local.yaml` in the working directory.
         #[arg(long)]
         compose_file: Option<PathBuf>,
     },
     /// Tear down the local environment.
     Down {
         /// Target environment: `local` (Docker Compose) or `k8s`
-        /// (Kubernetes via Kustomize).
-        #[arg(long, default_value = "local")]
-        target: String,
+        /// (Kubernetes via Kustomize). Overrides the resolved config target.
+        #[arg(long)]
+        target: Option<String>,
         /// Path to the compose file.
         ///
-        /// Defaults to `compose.yaml` plus `compose.local.yaml` in the current
-        /// working directory, or the value of `RENZU_COMPOSE_FILE`.
+        /// Defaults to the resolved `compose_file` setting, then
+        /// `compose.yaml` plus `compose.local.yaml` in the working directory.
         #[arg(long)]
         compose_file: Option<PathBuf>,
     },
@@ -493,9 +503,6 @@ const COMPOSE_DEFAULT_FILE: &str = "compose.yaml";
 /// Local opt-in overlay added to the default Compose file when present.
 const COMPOSE_LOCAL_OVERLAY: &str = "compose.local.yaml";
 
-/// Environment variable overriding the default compose file path.
-const COMPOSE_FILE_ENV: &str = "RENZU_COMPOSE_FILE";
-
 /// Name of the git-ignored local environment file created by `renzu up`.
 const ENV_FILE_NAME: &str = ".env";
 
@@ -582,8 +589,16 @@ where
     }
 
     // Load configuration at startup so validation errors surface immediately
-    // for every command, before any handler runs.
-    let config = match config::Config::load() {
+    // for every command, before any handler runs. `--config` is a global flag
+    // and takes precedence over RENZU_CONFIG_FILE; lifecycle `--target` takes
+    // precedence over RENZU_TARGET and the config file.
+    let cli_target = match &cli.command {
+        Command::Up { target, .. }
+        | Command::Status { target, .. }
+        | Command::Down { target, .. } => target.as_deref(),
+        _ => None,
+    };
+    let config = match config::Config::load(cli.config.as_deref(), cli_target) {
         Ok(config) => config,
         Err(err) => {
             eprintln!("{err}");
@@ -597,15 +612,9 @@ where
 /// Dispatch a parsed command to its handler.
 fn dispatch(command: Command, config: &config::Config) -> ExitCode {
     match command {
-        Command::Up {
-            target,
-            compose_file,
-        } => {
-            let config = config::Config {
-                compose_file,
-                ..config.clone()
-            };
-            match orchestrator_for_target(&target, &config) {
+        Command::Up { compose_file, .. } => {
+            let config = with_compose_override(config, compose_file);
+            match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.up()),
                 Err(err) => {
                     eprintln!("{err}");
@@ -613,15 +622,9 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 }
             }
         }
-        Command::Status {
-            target,
-            compose_file,
-        } => {
-            let config = config::Config {
-                compose_file,
-                ..config.clone()
-            };
-            match orchestrator_for_target(&target, &config) {
+        Command::Status { compose_file, .. } => {
+            let config = with_compose_override(config, compose_file);
+            match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.status()),
                 Err(err) => {
                     eprintln!("{err}");
@@ -629,15 +632,9 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 }
             }
         }
-        Command::Down {
-            target,
-            compose_file,
-        } => {
-            let config = config::Config {
-                compose_file,
-                ..config.clone()
-            };
-            match orchestrator_for_target(&target, &config) {
+        Command::Down { compose_file, .. } => {
+            let config = with_compose_override(config, compose_file);
+            match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.down()),
                 Err(err) => {
                     eprintln!("{err}");
@@ -647,7 +644,9 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
         }
         Command::Scenario(scenario) => match scenario {
             Scenario::List => run_or_report(scenario_list),
-            Scenario::Run { name, target } => run_or_report(|| scenario_run(&name, &target)),
+            Scenario::Run { name, target } => {
+                run_or_report(|| scenario_run(&name, &target, config))
+            }
         },
         Command::LoadTest {
             scenario,
@@ -655,31 +654,37 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             rate,
             concurrency,
             url,
-        } => run_or_report(|| load_test(scenario, duration, rate, concurrency, url)),
-        Command::Report { run_id, json } => run_or_report(move || report_command(&run_id, json)),
+        } => run_or_report(|| load_test(scenario, duration, rate, concurrency, url, config)),
+        Command::Report { run_id, json } => {
+            run_or_report(move || report_command(&run_id, json, config))
+        }
         Command::Compare { left, right, json } => {
-            run_or_report(move || compare_command(&left, &right, json))
+            run_or_report(move || compare_command(&left, &right, json, config))
         }
         Command::Sli {
             run_id,
             availability_target,
             latency_target_ms,
-        } => run_or_report(move || sli_command(&run_id, availability_target, latency_target_ms)),
+        } => run_or_report(move || {
+            sli_command(&run_id, availability_target, latency_target_ms, config)
+        }),
         Command::Slo {
             run_id,
             availability_target,
             latency_target_ms,
-        } => run_or_report(move || slo_command(&run_id, availability_target, latency_target_ms)),
+        } => run_or_report(move || {
+            slo_command(&run_id, availability_target, latency_target_ms, config)
+        }),
         Command::ProfileCorrelate {
             run_id,
             perf_script,
             perf_offset_seconds,
             top_n,
         } => run_or_report(move || {
-            profile_correlate_command(&run_id, &perf_script, perf_offset_seconds, top_n)
+            profile_correlate_command(&run_id, &perf_script, perf_offset_seconds, top_n, config)
         }),
         Command::Diagnose { run_id, json } => {
-            run_or_report(move || diagnose_command(&run_id, json))
+            run_or_report(move || diagnose_command(&run_id, json, config))
         }
         Command::MeasureOverhead {
             scenario,
@@ -700,12 +705,24 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 pid,
                 telemetry_on,
                 json,
+                config,
             )
         }),
         Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),
         },
+    }
+}
+
+/// Apply the `--compose-file` flag without discarding a resolved config value.
+fn with_compose_override(config: &config::Config, compose_file: Option<PathBuf>) -> config::Config {
+    match compose_file {
+        Some(path) => config::Config {
+            compose_file: Some(path),
+            ..config.clone()
+        },
+        None => config.clone(),
     }
 }
 
@@ -718,6 +735,7 @@ fn version_command(json: bool) -> Result<ExitCode, CliError> {
         schema_version: CLI_OUTPUT_SCHEMA_VERSION,
         version: VERSION,
         report_schema_version: report::REPORT_SCHEMA_VERSION,
+        config_schema_version: config::CONFIG_SCHEMA_VERSION,
         cli_output_schema_version: CLI_OUTPUT_SCHEMA_VERSION,
         build_metadata: BUILD_METADATA,
     };
@@ -742,16 +760,13 @@ fn run_or_report(f: impl FnOnce() -> Result<ExitCode, CliError>) -> ExitCode {
     }
 }
 
-/// Resolve Compose files: CLI flag > `RENZU_COMPOSE_FILE` > default files.
+/// Resolve Compose files from the configured override or the default files.
 ///
 /// The default path uses `compose.yaml` with `compose.local.yaml` when that
 /// opt-in overlay exists, so `renzu up` matches the documented local workflow.
 fn resolve_compose_files(override_: Option<&Path>) -> Vec<PathBuf> {
     if let Some(path) = override_ {
         return vec![path.to_path_buf()];
-    }
-    if let Ok(path) = std::env::var(COMPOSE_FILE_ENV) {
-        return vec![PathBuf::from(path)];
     }
     let base = std::env::current_dir()
         .unwrap_or_default()
@@ -954,9 +969,9 @@ fn scenario_list() -> Result<ExitCode, CliError> {
 }
 
 /// Run a named scenario against a target environment.
-fn scenario_run(name: &str, target: &str) -> Result<ExitCode, CliError> {
+fn scenario_run(name: &str, target: &str, config: &config::Config) -> Result<ExitCode, CliError> {
     let runtime = Runtime::new().map_err(|e| CliError::Internal(format!("tokio runtime: {e}")))?;
-    match runtime.block_on(scenarios::runner::run_scenario(name, target)) {
+    match runtime.block_on(scenarios::runner::run_scenario(name, target, config)) {
         Ok(result) => {
             if result.success {
                 println!(
@@ -990,6 +1005,7 @@ fn load_test(
     rate: Option<u64>,
     concurrency: Option<u64>,
     url: String,
+    config: &config::Config,
 ) -> Result<ExitCode, CliError> {
     let workload = match (rate, concurrency) {
         (Some(rps), None) => loadgen::Workload::Rate { rps },
@@ -1006,7 +1022,7 @@ fn load_test(
         }
     };
 
-    let config = loadgen::LoadTestConfig {
+    let load_config = loadgen::LoadTestConfig {
         scenario: scenario.clone(),
         duration: Duration::from_secs(duration_secs),
         workload,
@@ -1015,7 +1031,7 @@ fn load_test(
 
     let mut result = match Runtime::new()
         .map_err(|e| CliError::Internal(format!("tokio runtime: {e}")))?
-        .block_on(loadgen::run_load_test(&config))
+        .block_on(loadgen::run_load_test(&load_config, config))
     {
         Ok(result) => result,
         Err(err) => return Err(err.to_cli_error()),
@@ -1027,7 +1043,7 @@ fn load_test(
     let start_time = report::now_rfc3339();
     let experiment_report =
         report::build_report(&run_id, &result, result.completion_status, start_time);
-    report::write_report(&experiment_report)
+    report::write_report(&experiment_report, config)
         .map_err(|e| CliError::Orchestration(format!("failed to write report: {e}")))?;
 
     println!("run id: {run_id}");
@@ -1040,8 +1056,8 @@ fn load_test(
 /// Text is the default; `--json` prints the report's stored JSON including its
 /// `schema_version`. Read failures produce an [`CliError::Orchestration`]
 /// (exit 1); the failure is never silently reported as success.
-fn report_command(run_id: &str, json: bool) -> Result<ExitCode, CliError> {
-    match report::read_report(run_id) {
+fn report_command(run_id: &str, json: bool, config: &config::Config) -> Result<ExitCode, CliError> {
+    match report::read_report(run_id, config) {
         Ok(report) => {
             if json {
                 let json_str = serde_json::to_string_pretty(&report)
@@ -1062,8 +1078,13 @@ fn report_command(run_id: &str, json: bool) -> Result<ExitCode, CliError> {
 /// unreadable run IDs produce an [`CliError::Orchestration`] (exit 1); the
 /// failure is never silently reported as success. Incompatible runs are still
 /// a successful comparison and are flagged in the output.
-fn compare_command(left: &str, right: &str, json: bool) -> Result<ExitCode, CliError> {
-    match compare::compare(left, right) {
+fn compare_command(
+    left: &str,
+    right: &str,
+    json: bool,
+    config: &config::Config,
+) -> Result<ExitCode, CliError> {
+    match compare::compare(left, right, config) {
         Ok(comparison) => {
             if json {
                 let json_str = compare::render_json(&comparison)
@@ -1075,7 +1096,7 @@ fn compare_command(left: &str, right: &str, json: bool) -> Result<ExitCode, CliE
             Ok(ExitCode::from(0))
         }
         Err(err) => {
-            let run_id = if report::read_report(left).is_err() {
+            let run_id = if report::read_report(left, config).is_err() {
                 left
             } else {
                 right
@@ -1103,8 +1124,9 @@ fn sli_command(
     run_id: &str,
     availability_target: f64,
     latency_target_ms: f64,
+    config: &config::Config,
 ) -> Result<ExitCode, CliError> {
-    match crate::sli::compute_sli_for_run(run_id, availability_target, latency_target_ms) {
+    match crate::sli::compute_sli_for_run(run_id, availability_target, latency_target_ms, config) {
         Ok(sli) => {
             println!("SLA compliance for run {}", sli.run_id);
             println!("  total requests:    {}", sli.total_requests);
@@ -1149,8 +1171,9 @@ fn slo_command(
     run_id: &str,
     availability_target: f64,
     latency_target_ms: f64,
+    config: &config::Config,
 ) -> Result<ExitCode, CliError> {
-    match crate::slo::compute_slo_for_run(run_id, availability_target, latency_target_ms) {
+    match crate::slo::compute_slo_for_run(run_id, availability_target, latency_target_ms, config) {
         Ok(slo) => {
             println!("SLO compliance for run {}", slo.run_id);
             println!("  total requests:    {}", slo.total_requests);
@@ -1214,9 +1237,15 @@ fn profile_correlate_command(
     perf_script_path: &PathBuf,
     offset_seconds: f64,
     top_n: usize,
+    config: &config::Config,
 ) -> Result<ExitCode, CliError> {
-    match crate::profile::correlate_profile_for_run(run_id, perf_script_path, offset_seconds, top_n)
-    {
+    match crate::profile::correlate_profile_for_run(
+        run_id,
+        perf_script_path,
+        offset_seconds,
+        top_n,
+        config,
+    ) {
         Ok(result) => {
             println!(
                 "Profile correlation for run {} ({}s)",
@@ -1247,8 +1276,12 @@ fn profile_correlate_command(
 /// Prints a human-readable table of hypotheses (each with kind, confidence,
 /// evidence, and uncertainty) or JSON with `--json`.
 /// Unknown run IDs produce an [`CliError::Orchestration`] (exit 1).
-fn diagnose_command(run_id: &str, json: bool) -> Result<ExitCode, CliError> {
-    match crate::diagnose::diagnose_for_run(run_id) {
+fn diagnose_command(
+    run_id: &str,
+    json: bool,
+    config: &config::Config,
+) -> Result<ExitCode, CliError> {
+    match crate::diagnose::diagnose_for_run(run_id, config) {
         Ok(result) => {
             if json {
                 let json_str = serde_json::to_string_pretty(&result)
@@ -1309,16 +1342,18 @@ fn measure_overhead_command(
     pid: Option<u32>,
     telemetry_on: bool,
     json: bool,
+    config: &config::Config,
 ) -> Result<ExitCode, CliError> {
-    match crate::overhead::measure_overhead(
-        scenario,
-        duration,
+    let measurement = crate::overhead::OverheadConfig {
+        scenario: scenario.to_string(),
+        duration_secs: duration,
         rate,
         concurrency,
-        url,
-        pid,
+        url: url.to_string(),
+        measured_pid: pid,
         telemetry_on,
-    ) {
+    };
+    match crate::overhead::measure_overhead(&measurement, config) {
         Ok(result) => {
             if json {
                 let json_str = serde_json::to_string_pretty(&result)
@@ -1519,12 +1554,14 @@ mod tests {
             schema_version: CLI_OUTPUT_SCHEMA_VERSION,
             version: VERSION,
             report_schema_version: report::REPORT_SCHEMA_VERSION,
+            config_schema_version: config::CONFIG_SCHEMA_VERSION,
             cli_output_schema_version: CLI_OUTPUT_SCHEMA_VERSION,
             build_metadata: Some("test-build"),
         };
         let text = render_version_text(&output);
         assert!(text.contains("renzu 0.0.0"), "{text}");
         assert!(text.contains("report schema version: 1"), "{text}");
+        assert!(text.contains("config schema version: 1"), "{text}");
         assert!(text.contains("cli output schema version: 1"), "{text}");
         assert!(text.contains("build metadata: test-build"), "{text}");
 

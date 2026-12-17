@@ -5,12 +5,14 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 ## Current reality (2026-12-17)
 
 - P0-01 through P0-09 are complete on `develop` (squashed `553c962`, merge `8e44e2a`); `v0.0.0` tag exists on `origin` (`c8d29d3`). Do not create/publish releases or bump versions without explicit maintainer approval.
+- A-04 is merged to local `develop` as `fbffdf4`; A-14 is merged to local `develop` as `dab89d2`. Both are `PROPOSED DONE` pending maintainer confirmation.
+- A-07 is implemented on `feat/config-contract-cleanup` with verification evidence below and is `PROPOSED DONE` pending maintainer confirmation. Nothing was pushed.
 - Phase 1 (A-01..A-29) is proposed. No A-task may start without explicit maintainer approval. Only one task may be `IN_PROGRESS` at a time.
 - Status values: `PLANNED`, `IN_PROGRESS`, `BLOCKED`, `DONE`, `DEFERRED`.
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-07: Configuration contract cleanup. [PROPOSED] [PLANNED]** — recommended next single task: unblocked by A-01, foundational for A-03/A-08/A-10, and would define the config schema version deliberately omitted from A-14. Await maintainer approval.
+- [ ] **A-08: `renzu doctor` preflight. [PROPOSED] [PLANNED]** — recommended next single task after A-07 is confirmed: it depends on the config contract and unblocks the documented quickstart/troubleshooting path. Await maintainer approval.
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
@@ -54,11 +56,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-01, A-03, A-09/A-24 (known-good demo path) for accuracy.
   - Acceptance criteria: docs cover the real user path end-to-end; commands match actual CLI; "is / is not" and limitations are explicit; no planned behavior presented as working.
 
-- [ ] **A-07: Configuration contract cleanup. [PROPOSED] [PLANNED]**
+- [ ] **A-07: Configuration contract cleanup. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/config-contract-cleanup`]**
   - Goal: make `renzu config` the single documented source of truth; validate inputs; keep secrets redacted; document precedence.
-  - Files to touch: `apps/renzu/src/config.rs`, `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, modules currently reading `RENZU_*` env vars directly (inventory at implementation), `apps/renzu/tests/cli.rs`, `README.md`, `.env.example`.
-  - Dependencies: A-01 recommended (supported env/workflow).
-  - Acceptance criteria: precedence is `flags > env > config file > defaults` (confirm at implementation); invalid config fails with actionable errors; secrets never printed; docs name `renzu config` as source of truth; tests cover precedence/redaction/invalid input.
+  - Files touched: `apps/renzu/src/config.rs`, `apps/renzu/src/lib.rs`, `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/sli.rs`, `apps/renzu/src/slo.rs`, `apps/renzu/src/profile.rs`, `apps/renzu/src/grafana.rs`, `apps/renzu/src/loadgen.rs`, `apps/renzu/src/overhead.rs`, `apps/renzu/src/scenarios/runner.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `.env.example`, `docs/cli-report-contract.md`, `docs/decisions/0012-config-contract.md`, `docs/FEATURES.md`. The CLI lives in `lib.rs`; there is no `cli.rs`.
+  - Dependencies: A-01 recommended (supported env/workflow); A-14 supplies the version output extended with config schema version.
+  - Acceptance criteria: `Config` is the single source of truth for CLI-owned settings; precedence is command flag (where supported) > `RENZU_*` > config file > defaults; `--config` and lifecycle `--target` participate in resolution before the target overlay is loaded; invalid config fails with actionable errors before handlers; secrets are redacted; telemetry startup remains a documented exception; `version` ignores config loading.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (141 unit tests, 42 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). An earlier full `./scripts/ci-local.sh` run passed, including Collector validation and all four E2E scripts. After the final lifecycle `--target` change, two full reruns passed the deterministic checks and early E2E scripts but failed on timing-sensitive incident-journey assertions (p95 delta threshold once, faulted trace topology twice). Config schema version is 1. Not pushed; awaiting maintainer squash/merge and status confirmation.
 
 - [ ] **A-08: `renzu doctor` preflight. [PROPOSED] [PLANNED]**
   - Goal: check Docker/Compose availability, required ports, config validity, and writable reports dir; print actionable fixes.
@@ -96,12 +99,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-05.
   - Acceptance criteria: a maintainer can cut the next approved release without ad-hoc steps; checklist includes verification/rollback; no release/tag bump performed.
 
-- [ ] **A-14: `renzu version` / `--version`. [APPROVED] [IMPLEMENTED — PROPOSED DONE, awaiting maintainer merge]**
-  - Goal: print CLI version, build metadata (when available), and report/config schema version. No config schema version exists yet, so only report and CLI output schema versions are printed; A-07 will define the config contract.
+- [ ] **A-14: `renzu version` / `--version`. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `dab89d2`]**
+  - Goal: print CLI version, build metadata (when available), and report/config schema version. A-14 shipped without a config schema version because none existed yet; A-07 adds `config_schema_version` additively.
   - Files touched: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`. No `build.rs`; compile-time `RENZU_BUILD_METADATA` uses `option_env!`.
   - Dependencies: A-04 (schema version names/values) — merged to `develop`.
   - Acceptance criteria: stable text/JSON output; tested; no panic when build metadata absent. Used the A-04 per-command `--json` pattern; no global `--output` (A-19).
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Branch: `feat/add-version-command`, not merged or pushed.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Squashed to `56e3f9b` and merged `--no-ff` to local `develop` as `dab89d2`; not pushed.
 
 - [ ] **A-15: `renzu doctor` prerequisite detail. [PROPOSED] [PLANNED]**
   - Goal: extend A-08 with Docker/Compose versions, port collisions, missing `.env`/config keys, and writable `reports/` checks.

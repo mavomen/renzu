@@ -37,12 +37,13 @@ All features begin as `PLANNED`. Update counts and statuses as implementation pr
 
 ### Phase 1 status (`A-*` tasks)
 
-Phase 1 tasks are tracked in `TODO.md`. Two tasks are recorded here:
+Phase 1 tasks are tracked in `TODO.md`. Three tasks are recorded here:
 
 | Task | Status | Scope |
 |---|---|---|
 | A-04: Stabilize CLI/report contract | `PROPOSED DONE` (merged to `develop` as `fbffdf4`; maintainer to confirm `DONE`) | Report schema v1, stable exit codes, and text/JSON output for `report`, `compare`, `diagnose`. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0011-cli-report-contract.md`. `verify`, `doctor`, and global `--output` are out of scope. |
-| A-14: `renzu version` / `--version` | `PROPOSED DONE` (branch `feat/add-version-command`, awaiting maintainer merge) | Stable version text/JSON output using the A-04 per-command `--json` pattern and schema constants. Config schema version is deferred to A-07. |
+| A-14: `renzu version` / `--version` | `PROPOSED DONE` (merged to `develop` as `dab89d2`; maintainer to confirm `DONE`) | Stable version text/JSON output using the A-04 per-command `--json` pattern and schema constants. Config schema version was deferred to A-07 and is now additive in version output. |
+| A-07: Configuration contract cleanup | `PROPOSED DONE` (branch `feat/config-contract-cleanup`; maintainer to confirm `DONE`) | `Config` is the single source of truth for CLI-owned settings; global `--config`, config schema version, validation, redaction, and documented precedence. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0012-config-contract.md`. Telemetry startup remains a documented exception. Deterministic checks passed; final E2E reruns were timing-flaky. |
 
 ### Milestone-to-feature mapping
 

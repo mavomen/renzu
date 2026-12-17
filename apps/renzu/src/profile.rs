@@ -141,8 +141,9 @@ pub fn correlate_profile_for_run(
     perf_script_path: &PathBuf,
     offset_seconds: f64,
     top_n: usize,
+    config: &crate::config::Config,
 ) -> io::Result<CorrelationResult> {
-    let report = crate::report::read_report(run_id)?;
+    let report = crate::report::read_report(run_id, config)?;
     let contents = std::fs::read_to_string(perf_script_path)?;
     let lines: Vec<&str> = contents.lines().collect();
     let samples = parse_perf_script(&lines)?;

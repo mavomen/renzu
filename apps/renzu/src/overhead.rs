@@ -18,6 +18,7 @@
 //!   overhead with telemetry enabled (the current default). A future
 //!   telemetry toggle in the service would enable direct comparison.
 
+use crate::config::Config;
 use crate::loadgen::{run_load_test, LoadTestConfig, Workload};
 use std::fs;
 use std::io;
@@ -74,6 +75,25 @@ pub struct OverheadResult {
     pub throughput_rps: f64,
     /// Observed error rate as a percentage.
     pub error_rate_percent: f64,
+}
+
+/// Configuration for an overhead measurement run.
+#[derive(Debug, Clone)]
+pub struct OverheadConfig {
+    /// Name of the scenario to measure.
+    pub scenario: String,
+    /// Test duration in seconds.
+    pub duration_secs: u64,
+    /// Requests per second (mutually exclusive with concurrency).
+    pub rate: Option<u64>,
+    /// Concurrent clients (mutually exclusive with rate).
+    pub concurrency: Option<u64>,
+    /// Target URL for each request.
+    pub url: String,
+    /// PID of the process to measure (`None` means the CLI itself).
+    pub measured_pid: Option<u32>,
+    /// Whether telemetry was enabled during measurement.
+    pub telemetry_on: bool,
 }
 
 /// Read the current process resource usage from `/proc`.
@@ -191,17 +211,12 @@ fn now_epoch_secs() -> f64 {
 /// process; it is used to compare overhead between telemetry-on and
 /// telemetry-off runs.
 pub fn measure_overhead(
-    scenario: &str,
-    duration_secs: u64,
-    rate: Option<u64>,
-    concurrency: Option<u64>,
-    url: &str,
-    measured_pid: Option<u32>,
-    telemetry_on: bool,
+    measurement: &OverheadConfig,
+    runtime_config: &Config,
 ) -> io::Result<OverheadResult> {
-    let before = read_resource_sample(measured_pid)?;
+    let before = read_resource_sample(measurement.measured_pid)?;
 
-    let workload = match (rate, concurrency) {
+    let workload = match (measurement.rate, measurement.concurrency) {
         (Some(rps), None) => Workload::Rate { rps },
         (None, Some(n)) => Workload::Concurrency { n },
         _ => {
@@ -213,18 +228,18 @@ pub fn measure_overhead(
     };
 
     let config = LoadTestConfig {
-        scenario: scenario.to_string(),
-        duration: Duration::from_secs(duration_secs),
+        scenario: measurement.scenario.clone(),
+        duration: Duration::from_secs(measurement.duration_secs),
         workload,
-        url: url.to_string(),
+        url: measurement.url.clone(),
     };
 
     let result = Runtime::new()
         .map_err(|e| io::Error::other(format!("tokio runtime: {e}")))?
-        .block_on(run_load_test(&config))
+        .block_on(run_load_test(&config, runtime_config))
         .map_err(|e| io::Error::other(format!("load test failed: {e}")))?;
 
-    let after = read_resource_sample(measured_pid)?;
+    let after = read_resource_sample(measurement.measured_pid)?;
 
     let total = result.total;
     let failed = result.failed;
@@ -235,13 +250,13 @@ pub fn measure_overhead(
     };
 
     Ok(OverheadResult {
-        scenario: scenario.to_string(),
-        duration_secs,
-        rate_rps: rate,
-        concurrency,
-        url: url.to_string(),
-        measured_pid,
-        telemetry_on,
+        scenario: measurement.scenario.clone(),
+        duration_secs: measurement.duration_secs,
+        rate_rps: measurement.rate,
+        concurrency: measurement.concurrency,
+        url: measurement.url.clone(),
+        measured_pid: measurement.measured_pid,
+        telemetry_on: measurement.telemetry_on,
         cpu_user_delta_seconds: after.cpu_user_seconds - before.cpu_user_seconds,
         cpu_system_delta_seconds: after.cpu_system_seconds - before.cpu_system_seconds,
         vm_rss_delta_kb: after.vm_rss_kb as i64 - before.vm_rss_kb as i64,

@@ -1,9 +1,10 @@
 # CLI and report contract (v1)
 
-**Status:** Implemented for A-04; `renzu version` added by A-14. **Applies to:**
-`renzu report`, `renzu compare`, `renzu diagnose`, `renzu version`, and the
-report files they read. Other command surfaces (`verify`, `doctor`, global
-`--output json|text`) are out of scope and belong to A-02, A-08, and A-19.
+**Status:** Implemented for A-04 and A-14; configuration contract added by A-07.
+**Applies to:** `renzu report`, `renzu compare`, `renzu diagnose`,
+`renzu version`, `renzu config validate`, and the report files they read. Other
+command surfaces (`verify`, `doctor`, global `--output json|text`) are out of
+scope and belong to A-02, A-08, and A-19.
 
 ## Versioned artifacts
 
@@ -14,15 +15,18 @@ report files they read. Other command surfaces (`verify`, `doctor`, global
 | `diagnose --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
 | `version --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
 | `report --json` output | `schema_version` | 1 | the report file itself |
+| Resolved `Config` | `config_schema_version` | 1 | `config::CONFIG_SCHEMA_VERSION` |
 
-The on-disk report schema and the CLI output envelope are versioned
-**independently**: a report file may gain fields without changing the shape of
-`compare --json`, and vice versa. Both start at version 1.
+The on-disk report schema, the CLI output envelope, and the configuration
+contract are versioned **independently**: a report file may gain fields without
+changing `compare --json`, and the config contract may change without bumping
+either output schema. All three start at version 1.
 
 ## Report file schema v1
 
-A load test writes `<reports_dir>/<run-id>.json`, where `reports_dir` is
-`RENZU_REPORTS_DIR` or `./reports`. Run IDs are `<scenario>-<epoch-ms>`.
+A load test writes `<reports_dir>/<run-id>.json`, where `reports_dir` comes
+from the resolved `Config` (`RENZU_REPORTS_DIR` > config file > `./reports`).
+Run IDs are `<scenario>-<epoch-ms>`.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -86,11 +90,34 @@ and `uncertainty` (`null` when none). Hypotheses are sorted by confidence,
 then id.
 
 `version --json` fields: `schema_version`, `version`, `report_schema_version`,
-`cli_output_schema_version`, and `build_metadata` (`null` when no compile-time
-metadata was supplied). `renzu --version` and `renzu -V` print the package
-version only. Version output does not load configuration, so it succeeds with a
-missing or invalid config. There is no config schema version constant yet; that
-belongs to A-07's configuration contract.
+`config_schema_version`, `cli_output_schema_version`, and `build_metadata`
+(`null` when no compile-time metadata was supplied). `renzu --version` and
+`renzu -V` print the package version only. Version output does not load
+configuration, so it succeeds with a missing or invalid config.
+
+### Configuration contract v1
+
+`renzu config validate` prints `config schema version: 1` followed by a
+secret-redacted view of the resolved settings. The config file path is
+`--config <path>` > `RENZU_CONFIG_FILE` > `renzu.json` in the working directory.
+A missing default file is allowed; a missing explicitly named file is an error.
+Where a command flag exists for a setting, it wins; otherwise precedence is
+`RENZU_*` environment variables > config file > defaults. Lifecycle `--target`
+overrides `RENZU_TARGET` before the config file is resolved. A
+`renzu.<target>.json` overlay in the same directory is applied after the base
+config file.
+
+`fault_ttl_seconds` is optional. When unset, the runner uses 300 seconds for a
+standalone scenario or workload duration plus 60 seconds (capped at 3600) for a
+load test. `config validate` shows `300 (derived)` for an unset value; it never
+presents a derived value as explicitly configured.
+
+Every command except `version` loads and validates configuration before its
+handler runs. Invalid configuration exits 2 and writes no result to stdout.
+`fault_api_token` and `grafana_password` are always redacted. Telemetry
+initialization is the documented exception: it reads `RENZU_ENVIRONMENT` and
+`RENZU_LOG_LEVEL` directly before CLI parsing because the tracing subscriber is
+installed first.
 
 Incompatible runs and zero-request runs are **successful** results (exit 0).
 They are flagged in the output (`compatible: false` with a reason, or
@@ -121,9 +148,11 @@ mapped centrally through `CliError::exit_code()`; per-command handlers return a
 
 ## Versioning policy
 
-- Both versions start at 1 and change only by maintainer decision.
+- All three schema versions start at 1 and change only by maintainer decision.
 - Backward-compatible additions keep the same version. Readers ignore unknown
-  fields; new fields need serde defaults when read from older files.
+  fields; new fields need serde defaults when read from older files. The config
+  file rejects unknown fields, so a new config key is additive only when the
+  reader is updated in the same change.
 - Breaking changes bump the version, require a written migration in this note,
   and keep the previous reader supported until explicitly deprecated.
 - Any change to these contracts updates this note, `README.md`, the relevant
@@ -134,5 +163,6 @@ mapped centrally through `CliError::exit_code()`; per-command handlers return a
 ## Related
 
 - ADR-0011: CLI and report contract versioning.
+- ADR-0012: CLI configuration contract.
 - `README.md` — CLI workflow and output modes.
 - `docs/PRD.md` — FR-07 diagnostic reports and CLI requirements.
