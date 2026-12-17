@@ -100,8 +100,10 @@ an isolated reports directory. All scripts leave Compose running.
 CI runs a fast E2E lane on pushes and pull requests: infrastructure verification,
 trace visualization, log/trace correlation, and metrics/report. The slower
 incident-journey E2E is reserved for the nightly full suite at 03:00 UTC on
-`main` and for manual `workflow_dispatch` runs. `scripts/ci-local.sh` remains the
-full local mirror and runs all four E2E scripts.
+`main` and for manual `workflow_dispatch` runs. `scripts/ci-local.sh` is the
+single local command that mirrors CI: it runs `cargo fmt`, `cargo clippy`,
+`cargo test`, OTel Collector config validation against the pinned image, and all
+E2E scripts (including incident journey).
 
 ### Investigate a latency incident
 
