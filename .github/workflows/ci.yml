@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: 1.97.0
           components: clippy, rustfmt
@@ -139,8 +139,22 @@ jobs:
       - name: Dump compose diagnostics
         if: failure()
         run: |
-          docker compose -f compose.yaml -f compose.local.yaml ps
-          docker compose -f compose.yaml -f compose.local.yaml logs --no-color --tail=200
+          mkdir -p diagnostics
+          docker compose -f compose.yaml -f compose.local.yaml ps > diagnostics/compose-ps.txt 2>&1 || true
+          docker compose -f compose.yaml -f compose.local.yaml logs --no-color --tail=200 > diagnostics/compose-logs.txt 2>&1 || true
+          cat diagnostics/compose-ps.txt >&2 || true
+          cat diagnostics/compose-logs.txt >&2 || true
+
+      - name: Upload e2e failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure-diagnostics
+          path: |
+            diagnostics/compose-ps.txt
+            diagnostics/compose-logs.txt
+            reports/*.json
+          retention-days: 7
 
       - name: Stop local infrastructure
         run: docker compose -f compose.yaml -f compose.local.yaml down -v

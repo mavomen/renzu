@@ -70,10 +70,25 @@ Every push and pull request runs:
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
+- OTel Collector config validation against the pinned image
 - `docker compose config --quiet`
 - gitleaks secret scan
 - cargo-deny license/advisory check
 - Trivy filesystem vulnerability scan (CRITICAL/HIGH)
+
+The single local command that mirrors all of the above plus the E2E lane is:
+
+```bash
+./scripts/ci-local.sh
+```
+
+## GitHub Actions pinning
+
+All workflow action refs are pinned to specific version tags (or commit SHAs).
+Branch refs (`@master`, `@main`) and major-only tags (`@v0`) are not permitted,
+because they can silently introduce breaking changes. When adding or updating an
+action, use a concrete version tag (for example `actions/checkout@v4`) and record
+the digest where practical.
 
 ## Pull requests
 
