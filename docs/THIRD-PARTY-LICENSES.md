@@ -24,8 +24,8 @@ modified copies. No secrets, credentials, or tokens appear in logs.
 
 | Dockerfile | Base image | License | Source |
 |------------|------------|---------|--------|
-| `apps/gateway/Dockerfile` | `rust:1.97.0-slim` / `debian:bookworm-slim` | Various | https://hub.docker.com/_/rust |
-| `apps/orders/Dockerfile` | `rust:1.97.0-slim` / `debian:bookworm-slim` | Various | https://hub.docker.com/_/rust |
+| `apps/gateway/Dockerfile` | `rust:1.97.0-slim` / `debian:trixie-slim` | Various | https://hub.docker.com/_/rust |
+| `apps/orders/Dockerfile` | `rust:1.97.0-slim` / `debian:trixie-slim` | Various | https://hub.docker.com/_/rust |
 | `deploy/otel-collector/Dockerfile` | `otel/opentelemetry-collector-contrib:0.113.0` | Apache License 2.0 | https://github.com/open-telemetry/opentelemetry-collector-contrib |
 
 ## AGPL-3.0 note

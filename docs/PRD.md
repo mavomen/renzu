@@ -1,7 +1,7 @@
 # PRD: Renzu Observability
 
 > **Status:** Draft v0.0.0
-> **Project type:** Open-source, local-first observability engineering platform
+> **Project type:** Open-source, local-first observability lab kit (not a production platform)
 > **Primary language:** Rust
 > **Initial deployment:** Local development environment using Docker Compose
 > **Primary platform:** Linux (other platforms are untested and unsupported for now)

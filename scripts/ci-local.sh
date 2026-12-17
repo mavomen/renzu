@@ -23,6 +23,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "==> cargo test --workspace"
 cargo test --workspace
 
+echo "==> validate OTel Collector config (pinned image)"
+docker run --rm \
+  -v "$PWD/deploy/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro" \
+  --tmpfs /var/lib/otelcol/data \
+  otel/opentelemetry-collector-contrib:0.113.0 \
+  validate --config=/etc/otelcol/config.yaml
+
 echo "==> starting infrastructure for e2e tests"
 docker compose "${COMPOSE_FILES[@]}" up -d
 
