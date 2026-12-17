@@ -1,9 +1,9 @@
 # CLI and report contract (v1)
 
-**Status:** Implemented for A-04. **Applies to:** `renzu report`, `renzu compare`,
-`renzu diagnose`, and the report files they read. Other command surfaces
-(`verify`, `doctor`, global `--output json|text`) are out of scope and belong to
-A-02, A-08, and A-19.
+**Status:** Implemented for A-04; `renzu version` added by A-14. **Applies to:**
+`renzu report`, `renzu compare`, `renzu diagnose`, `renzu version`, and the
+report files they read. Other command surfaces (`verify`, `doctor`, global
+`--output json|text`) are out of scope and belong to A-02, A-08, and A-19.
 
 ## Versioned artifacts
 
@@ -12,6 +12,7 @@ A-02, A-08, and A-19.
 | `./reports/<run-id>.json` | `schema_version` | 1 | `report::REPORT_SCHEMA_VERSION` |
 | `compare --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
 | `diagnose --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
+| `version --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
 | `report --json` output | `schema_version` | 1 | the report file itself |
 
 The on-disk report schema and the CLI output envelope are versioned
@@ -67,6 +68,7 @@ A load test writes `<reports_dir>/<run-id>.json`, where `reports_dir` is
 | `report <id>` | deterministic text report | pretty-printed `RunReport`, including `schema_version` |
 | `compare <left> <right>` | deterministic side-by-side table | versioned JSON envelope |
 | `diagnose <id>` | deterministic hypothesis list | versioned JSON envelope |
+| `version` | package and schema version text | versioned JSON envelope |
 
 Text layout is stable within output schema v1: labels and their order do not
 change arbitrarily. JSON is the machine-readable contract; text is for humans
@@ -83,6 +85,13 @@ Each delta has `baseline`, `compared`, `absolute`, and `percent`; `percent` is
 and `uncertainty` (`null` when none). Hypotheses are sorted by confidence,
 then id.
 
+`version --json` fields: `schema_version`, `version`, `report_schema_version`,
+`cli_output_schema_version`, and `build_metadata` (`null` when no compile-time
+metadata was supplied). `renzu --version` and `renzu -V` print the package
+version only. Version output does not load configuration, so it succeeds with a
+missing or invalid config. There is no config schema version constant yet; that
+belongs to A-07's configuration contract.
+
 Incompatible runs and zero-request runs are **successful** results (exit 0).
 They are flagged in the output (`compatible: false` with a reason, or
 `insufficient_data: true` with no hypotheses), never reported as a clean
@@ -90,8 +99,8 @@ comparison or a healthy diagnosis.
 
 ## stdout and stderr
 
-- **stdout:** command results (text or JSON) and `--help` only. The CLI emits no
-  startup log, so stdout is parseable JSON when `--json` is used.
+- **stdout:** command results (text or JSON), `--help`, and `--version` only. The
+  CLI emits no startup log, so stdout is parseable JSON when `--json` is used.
 - **stderr:** usage and config errors, command errors, and structured warnings
   from `tracing` (for example a failed Grafana annotation export).
 - On failure, no result is written to stdout.

@@ -182,6 +182,15 @@ stable: `0` success, `2` usage or config parse error, and `1` command failure
 See [the CLI/report contract](docs/cli-report-contract.md) for field and
 compatibility rules.
 
+### Version information
+
+`renzu --version` (or `-V`) prints the package version. `renzu version` prints
+the package version plus the supported report and CLI output schema versions;
+`renzu version --json` emits a versioned JSON envelope. Version output does not
+load configuration, so it works with a missing or invalid config. The package
+version stays `0.0.0` until a maintainer approves a release. Optional build
+metadata appears only when `RENZU_BUILD_METADATA` is set at compile time.
+
 `up`, `status`, and `down` use `compose.yaml` with the `compose.local.yaml`
 overlay from the current directory unless `RENZU_COMPOSE_FILE` or
 `--compose-file` is set. An explicit compose file is used alone, without the

@@ -37,11 +37,12 @@ All features begin as `PLANNED`. Update counts and statuses as implementation pr
 
 ### Phase 1 status (`A-*` tasks)
 
-Phase 1 tasks are tracked in `TODO.md`. One contract task is currently active:
+Phase 1 tasks are tracked in `TODO.md`. Two tasks are recorded here:
 
 | Task | Status | Scope |
 |---|---|---|
-| A-04: Stabilize CLI/report contract | `PROPOSED DONE` (awaiting maintainer confirmation) | Report schema v1, stable exit codes, and text/JSON output for `report`, `compare`, `diagnose`. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0011-cli-report-contract.md`. `verify`, `doctor`, and global `--output` are out of scope. |
+| A-04: Stabilize CLI/report contract | `PROPOSED DONE` (merged to `develop` as `fbffdf4`; maintainer to confirm `DONE`) | Report schema v1, stable exit codes, and text/JSON output for `report`, `compare`, `diagnose`. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0011-cli-report-contract.md`. `verify`, `doctor`, and global `--output` are out of scope. |
+| A-14: `renzu version` / `--version` | `PROPOSED DONE` (branch `feat/add-version-command`, awaiting maintainer merge) | Stable version text/JSON output using the A-04 per-command `--json` pattern and schema constants. Config schema version is deferred to A-07. |
 
 ### Milestone-to-feature mapping
 

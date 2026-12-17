@@ -10,7 +10,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-04 confirmation: review evidence below and decide whether to merge `feat/stabilize-cli-report-contract`; then approve one next A-task (suggest A-14: `renzu version`).**
+- [ ] **A-07: Configuration contract cleanup. [PROPOSED] [PLANNED]** — recommended next single task: unblocked by A-01, foundational for A-03/A-08/A-10, and would define the config schema version deliberately omitted from A-14. Await maintainer approval.
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
@@ -35,12 +35,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-01 (supported-environment wording), A-07 (config contract) recommended, A-08 (preflight diagnostics) recommended.
   - Acceptance criteria: clean-machine quickstart documented and smoke-tested; readiness wait is bounded/actionable; output includes next actions/URLs; no hidden local assumptions.
 
-- [ ] **A-04: Stabilize CLI/report contract. [APPROVED] [IMPLEMENTED — PROPOSED DONE, awaiting maintainer confirmation]**
+- [ ] **A-04: Stabilize CLI/report contract. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `fbffdf4`]**
   - Goal: versioned report schema, documented exit codes, stable JSON/text output for `report`/`compare`/`diagnose`. `verify`, `doctor`, and global `--output json|text` remain out of scope (A-02/A-08/A-19).
   - Files touched: `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/lib.rs`, `apps/renzu/src/telemetry.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/decisions/0011-cli-report-contract.md`, `docs/FEATURES.md`. The CLI lives in `lib.rs`; there is no `cli.rs`.
   - Dependencies: A-01 recommended (compatibility expectations).
   - Acceptance criteria: schema version field and compatibility rules documented; exit codes documented; JSON/text output stable and tested (including failure/unknown-run paths); existing report readers updated or explicitly versioned.
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (all unit, CLI integration, and E2E-crate tests; 0 failed). `./scripts/ci-local.sh` result pending at the time of this note; see completion report for final status. Branch: `feat/stabilize-cli-report-contract`.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (all unit, CLI integration, and E2E-crate tests; 0 failed); `./scripts/ci-local.sh` passed including Collector validation and all E2E scripts. Squashed to `4801469` and merged `--no-ff` to local `develop` as `fbffdf4`; not pushed.
 
 - [ ] **A-05: Release artifacts (maintainer-approved). [PROPOSED] [PLANNED]**
   - Goal: reproducible CLI binaries plus checksums; container image publish workflow; release notes/checklist. No version bump/tag beyond explicit approval.
@@ -96,11 +96,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-05.
   - Acceptance criteria: a maintainer can cut the next approved release without ad-hoc steps; checklist includes verification/rollback; no release/tag bump performed.
 
-- [ ] **A-14: `renzu version` / `--version`. [PROPOSED] [PLANNED]**
-  - Goal: print CLI version, build metadata (when available), and report/config schema version.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/build.rs` (only if build metadata is needed), `apps/renzu/tests/cli.rs`, `README.md`.
-  - Dependencies: A-04 (schema version names/values).
-  - Acceptance criteria: stable text/JSON output; tested; no panic when build metadata absent.
+- [ ] **A-14: `renzu version` / `--version`. [APPROVED] [IMPLEMENTED — PROPOSED DONE, awaiting maintainer merge]**
+  - Goal: print CLI version, build metadata (when available), and report/config schema version. No config schema version exists yet, so only report and CLI output schema versions are printed; A-07 will define the config contract.
+  - Files touched: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`. No `build.rs`; compile-time `RENZU_BUILD_METADATA` uses `option_env!`.
+  - Dependencies: A-04 (schema version names/values) — merged to `develop`.
+  - Acceptance criteria: stable text/JSON output; tested; no panic when build metadata absent. Used the A-04 per-command `--json` pattern; no global `--output` (A-19).
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Branch: `feat/add-version-command`, not merged or pushed.
 
 - [ ] **A-15: `renzu doctor` prerequisite detail. [PROPOSED] [PLANNED]**
   - Goal: extend A-08 with Docker/Compose versions, port collisions, missing `.env`/config keys, and writable `reports/` checks.
