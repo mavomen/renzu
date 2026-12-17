@@ -162,12 +162,13 @@ cargo run -p renzu -- compare <baseline-run-id> <comparison-run-id>
 cargo run -p renzu -- diagnose <run-id>
 ```
 
-A load test writes `./reports/<run-id>.json` (override with
-`RENZU_REPORTS_DIR`). Reports include Tempo API and Grafana Explore links for
-error and slowest requests. The links use client-generated `traceparent` IDs;
-the services extract and inject W3C Trace Context, so gateway and orders spans
-share that trace ID. Links remain best-effort because they depend on export
-timing. Set `RENZU_TEMPO_URL` and `RENZU_GRAFANA_URL` if those services are not
+A load test writes `./reports/<run-id>.json`, or the `reports_dir` resolved by
+`Config` (`RENZU_REPORTS_DIR` > config file > default). Reports include Tempo
+API and Grafana Explore links for error and slowest requests. The links use
+client-generated `traceparent` IDs; the services extract and inject W3C Trace
+Context, so gateway and orders spans share that trace ID. Links remain
+best-effort because they depend on export timing. Set `RENZU_TEMPO_URL` and
+`RENZU_GRAFANA_URL`, or the matching config fields, if those services are not
 on their default loopback ports.
 
 ### Output modes and exit codes
@@ -185,27 +186,46 @@ compatibility rules.
 ### Version information
 
 `renzu --version` (or `-V`) prints the package version. `renzu version` prints
-the package version plus the supported report and CLI output schema versions;
-`renzu version --json` emits a versioned JSON envelope. Version output does not
-load configuration, so it works with a missing or invalid config. The package
-version stays `0.0.0` until a maintainer approves a release. Optional build
-metadata appears only when `RENZU_BUILD_METADATA` is set at compile time.
+the package version plus the supported report, CLI output, and config schema
+versions; `renzu version --json` emits a versioned JSON envelope. Version
+output does not load configuration, so it works with a missing or invalid
+config. The package version stays `0.0.0` until a maintainer approves a
+release. Optional build metadata appears only when `RENZU_BUILD_METADATA` is
+set at compile time.
 
 `up`, `status`, and `down` use `compose.yaml` with the `compose.local.yaml`
-overlay from the current directory unless `RENZU_COMPOSE_FILE` or
-`--compose-file` is set. An explicit compose file is used alone, without the
-local overlay.
+overlay from the current directory unless `compose_file` is resolved from
+config or `--compose-file` is set. An explicit compose file is used alone,
+without the local overlay.
 
 ## Configuration
+
+`Config` is the single source of truth for CLI-owned settings. Run
+`renzu config validate` to see the resolved, secret-redacted values and the
+config schema version. `renzu --config <path>` overrides `RENZU_CONFIG_FILE`;
+the default file is `renzu.json` in the working directory. A missing default
+file is allowed, but a missing explicitly named file is an error. A
+`renzu.<target>.json` overlay in the same directory is applied after the base
+file. Precedence is command flag (where supported) > `RENZU_*` environment
+variable > config file > default. For `up`, `status`, and `down`, `--target`
+overrides `RENZU_TARGET` before the target-specific overlay is loaded. Invalid
+values fail before any command handler runs with exit code 2.
+
+Telemetry starts before CLI parsing, so `RENZU_ENVIRONMENT` and
+`RENZU_LOG_LEVEL` are read directly during subscriber setup. All CLI features
+after startup use `Config`. To change CLI behavior that is not telemetry
+startup, use the config file, a `RENZU_*` variable, or the documented command
+flag.
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
 | `RENZU_OTLP_ENDPOINT` | gateway, orders | `http://127.0.0.1:4318/v1/traces` | Collector OTLP/HTTP base; `/v1/logs` is derived from it |
 | `RENZU_OTLP_METRICS_ENDPOINT` | gateway | `http://127.0.0.1:4318/v1/metrics` | Collector OTLP/HTTP metrics receiver |
-| `RENZU_LOG_LEVEL` | gateway, orders | `info` | `tracing` filter |
-| `RENZU_ENVIRONMENT` | gateway, orders | `local` | Resource attribute |
+| `RENZU_CONFIG_FILE` | `renzu` | `renzu.json` in CWD | Config file path; `--config` overrides it |
+| `RENZU_LOG_LEVEL` | gateway, orders, CLI telemetry startup | `info` | `tracing` filter |
+| `RENZU_ENVIRONMENT` | gateway, orders, CLI telemetry startup | `local` | Resource attribute |
 | `RENZU_FAULT_API_TOKEN` | gateway, `renzu`, E2E scripts | unset (gateway) / `local-fault-token` (Compose) | Enables `/faults/*` and is required as a bearer token |
-| `RENZU_FAULT_TTL_SECONDS` | `renzu` | `300` (scenarios), duration + `60`s (load tests) | Overrides CLI fault expiry, bounded to 1–3600 seconds |
+| `RENZU_FAULT_TTL_SECONDS` | `renzu` | unset (derived: `300`s scenarios, duration + `60`s load tests) | Overrides CLI fault expiry, bounded to 1–3600 seconds |
 | `GF_SECURITY_ADMIN_USER` | Grafana | required | Set from `.env`; the example uses local-only `admin` |
 | `GF_SECURITY_ADMIN_PASSWORD` | Grafana | required | Set from `.env`; the example uses local-only `admin` |
 | `RENZU_DB_USER` / `RENZU_DB_PASSWORD` / `RENZU_DB_NAME` | Postgres | `renzu` / `renzu` / `renzu` | Local-only defaults |

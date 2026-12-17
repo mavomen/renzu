@@ -275,8 +275,11 @@ pub fn diagnose(report: &RunReport) -> DiagnoseResult {
 }
 
 /// Read a saved report and diagnose it.
-pub fn diagnose_for_run(run_id: &str) -> io::Result<DiagnoseResult> {
-    let report = crate::report::read_report(run_id)?;
+pub fn diagnose_for_run(
+    run_id: &str,
+    config: &crate::config::Config,
+) -> io::Result<DiagnoseResult> {
+    let report = crate::report::read_report(run_id, config)?;
     Ok(diagnose(&report))
 }
 

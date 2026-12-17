@@ -384,6 +384,170 @@ fn config_validate_valid_config_file_exits_zero() {
     let _ = fs::remove_dir_all(&config_dir);
 }
 
+#[test]
+fn config_validate_reports_config_schema_and_derived_ttl() {
+    let config_dir = temp_config_dir();
+    let config_path = config_dir.join("renzu.json");
+    fs::write(&config_path, r#"{"fault_api_token":"validate-secret"}"#)
+        .expect("write config fixture");
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .args(["config", "validate"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("config schema version: 1"),
+        "stdout missing config schema: {stdout}"
+    );
+    assert!(
+        stdout.contains("fault_ttl_seconds: 300 (derived)"),
+        "stdout missing derived TTL: {stdout}"
+    );
+    assert!(
+        !stdout.contains("validate-secret"),
+        "config token leaked: {stdout}"
+    );
+    let _ = fs::remove_dir_all(&config_dir);
+}
+
+#[test]
+fn config_flag_overrides_invalid_config_file_env() {
+    let config_dir = temp_config_dir();
+    let flag_path = config_dir.join("flag-config.json");
+    let env_path = config_dir.join("missing-env-config.json");
+    fs::write(&flag_path, r#"{"tempo_url":"http://flag:9464"}"#)
+        .expect("write flag config fixture");
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&flag_path)
+        .env("RENZU_CONFIG_FILE", &env_path)
+        .args(["config", "validate"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "--config should win over RENZU_CONFIG_FILE: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("http://flag:9464"),
+        "stdout missing flag config value: {stdout}"
+    );
+    let _ = fs::remove_dir_all(&config_dir);
+}
+
+#[test]
+fn config_flag_missing_file_exits_two() {
+    let config_dir = temp_config_dir();
+    let missing = config_dir.join("missing-flag-config.json");
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&missing)
+        .args(["config", "validate"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("config file not found"),
+        "stderr missing missing-file hint: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&config_dir);
+}
+
+#[test]
+fn config_env_overrides_config_file() {
+    let config_dir = temp_config_dir();
+    let config_path = config_dir.join("renzu.json");
+    fs::write(&config_path, r#"{"tempo_url":"http://file:9464"}"#).expect("write config fixture");
+
+    let output = renzu()
+        .env("RENZU_CONFIG_FILE", &config_path)
+        .env("RENZU_TEMPO_URL", "http://env:9464")
+        .args(["config", "validate"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("http://env:9464"),
+        "stdout missing env config value: {stdout}"
+    );
+    assert!(
+        !stdout.contains("http://file:9464"),
+        "env should override config file: {stdout}"
+    );
+    let _ = fs::remove_dir_all(&config_dir);
+}
+
+#[test]
+fn invalid_fault_ttl_env_exits_two() {
+    for invalid in ["0", "abc"] {
+        let output = renzu()
+            .env("RENZU_FAULT_TTL_SECONDS", invalid)
+            .args(["config", "validate"])
+            .output()
+            .expect("execute renzu");
+        assert_eq!(output.status.code(), Some(2), "invalid TTL: {invalid}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("fault_ttl_seconds") || stderr.contains("RENZU_FAULT_TTL_SECONDS"),
+            "stderr missing TTL hint for {invalid}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn lifecycle_target_flag_is_validated_as_config() {
+    let output = renzu()
+        .args(["up", "--target", "production"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("target"),
+        "stderr missing target hint: {stderr}"
+    );
+}
+
+#[test]
+fn report_uses_reports_dir_from_config_file() {
+    let config_dir = temp_config_dir();
+    let reports_dir = temp_reports_dir();
+    let config_path = config_dir.join("renzu.json");
+    let config = serde_json::json!({ "reports_dir": reports_dir.to_string_lossy() });
+    fs::write(&config_path, config.to_string()).expect("write config fixture");
+    write_report_fixture(&reports_dir, "config-dir-run", "baseline", 10, 0, 2.0, 1);
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("RENZU_REPORTS_DIR")
+        .args(["report", "config-dir-run", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "config reports_dir should be used: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid report JSON");
+    assert_eq!(value["run_id"], "config-dir-run");
+    let _ = fs::remove_dir_all(&config_dir);
+    let _ = fs::remove_dir_all(&reports_dir);
+}
+
 fn temp_config_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1011,6 +1175,7 @@ fn version_command_text_has_stable_markers() {
         "renzu 0.0.0",
         "report schema version: 1",
         "cli output schema version: 1",
+        "config schema version: 1",
     ] {
         assert!(stdout.contains(marker), "text missing {marker:?}: {stdout}");
     }
@@ -1038,6 +1203,7 @@ fn version_command_json_has_stable_envelope() {
     assert_eq!(value["schema_version"], 1);
     assert_eq!(value["version"], "0.0.0");
     assert_eq!(value["report_schema_version"], 1);
+    assert_eq!(value["config_schema_version"], 1);
     assert_eq!(value["cli_output_schema_version"], 1);
     match renzu::BUILD_METADATA {
         Some(metadata) => assert_eq!(value["build_metadata"], metadata),

@@ -1,19 +1,15 @@
 //! Experiment reports for `renzu load-test` and `renzu report`.
 //!
 //! Every load-test run produces a local JSON report keyed by a unique run ID,
-//! written to `./reports/` (overridable via the `RENZU_REPORTS_DIR`
-//! environment variable) so it can be inspected without a running CLI
-//! process. Reports follow PRD §FR-07 and ARCHITECTURE §3.6.
+//! written to the resolved `reports_dir` (`./reports` by default) so it can be
+//! inspected without a running CLI process. Reports follow PRD §FR-07 and
+//! ARCHITECTURE §3.6.
 
 use crate::loadgen::{CompletionStatus, LoadTestResult, Workload};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// Reports directory: `RENZU_REPORTS_DIR` or `./reports`.
-const REPORTS_DIR_ENV: &str = "RENZU_REPORTS_DIR";
-const REPORTS_DIR_DEFAULT: &str = "reports";
 
 /// Unique run identifier: `<scenario>-<epoch-ms>`.
 pub fn generate_run_id(scenario: &str) -> String {
@@ -22,15 +18,6 @@ pub fn generate_run_id(scenario: &str) -> String {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     format!("{scenario}-{epoch_ms}")
-}
-
-/// Resolve the reports directory.
-pub fn reports_dir() -> PathBuf {
-    std::env::var(REPORTS_DIR_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(REPORTS_DIR_DEFAULT))
 }
 
 /// Workload configuration recorded in a report.
@@ -252,9 +239,9 @@ pub fn build_report(
 /// # Errors
 /// Returns an [`std::io::Error`] if the directory cannot be created or the
 /// file cannot be written.
-pub fn write_report(report: &RunReport) -> std::io::Result<()> {
-    let dir = reports_dir();
-    fs::create_dir_all(&dir)?;
+pub fn write_report(report: &RunReport, config: &crate::config::Config) -> std::io::Result<()> {
+    let dir = Path::new(&config.reports_dir);
+    fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.json", report.run_id));
     let json = serde_json::to_string_pretty(report)
         .map_err(|e| std::io::Error::other(format!("serialize report: {e}")))?;
@@ -269,8 +256,8 @@ pub fn write_report(report: &RunReport) -> std::io::Result<()> {
 /// # Errors
 /// Returns an [`std::io::Error`] if the file does not exist, cannot be read or
 /// parsed, or uses an unsupported schema version.
-pub fn read_report(run_id: &str) -> std::io::Result<RunReport> {
-    let path = reports_dir().join(format!("{run_id}.json"));
+pub fn read_report(run_id: &str, config: &crate::config::Config) -> std::io::Result<RunReport> {
+    let path = Path::new(&config.reports_dir).join(format!("{run_id}.json"));
     let json = fs::read_to_string(&path)?;
     let report: RunReport = serde_json::from_str(&json).map_err(|e| {
         std::io::Error::new(
@@ -359,19 +346,28 @@ mod tests {
 
     fn with_temp_reports_dir<F, R>(f: F) -> R
     where
-        F: FnOnce() -> R,
+        F: FnOnce(&crate::config::Config) -> R,
     {
         let _guard = REPORT_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let n = REPORT_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("renzu-report-test-{n}"));
-        let prev = std::env::var(REPORTS_DIR_ENV).ok();
         let _ = fs::create_dir_all(&dir);
-        std::env::set_var(REPORTS_DIR_ENV, &dir);
-        let result = f();
-        match prev {
-            Some(v) => std::env::set_var(REPORTS_DIR_ENV, v),
-            None => std::env::remove_var(REPORTS_DIR_ENV),
-        }
+        let config = crate::config::Config {
+            compose_file: None,
+            fault_api_token: None,
+            fault_ttl_seconds: None,
+            target: "local".to_string(),
+            kustomize_dir: None,
+            registry: "ghcr.io/mavomen".to_string(),
+            tempo_url: "http://127.0.0.1:3200".to_string(),
+            grafana_url: "http://127.0.0.1:3000".to_string(),
+            grafana_user: None,
+            grafana_password: None,
+            reports_dir: dir.to_string_lossy().to_string(),
+            environment: "local".to_string(),
+            log_level: "info".to_string(),
+        };
+        let result = f(&config);
         let _ = fs::remove_dir_all(&dir);
         result
     }
@@ -513,7 +509,7 @@ mod tests {
 
     #[test]
     fn round_trip_uses_temp_dir() {
-        with_temp_reports_dir(|| {
+        with_temp_reports_dir(|config| {
             let mut result = sample_result();
             result.telemetry_references = vec!["http://127.0.0.1:3200/api/traces/xyz".to_string()];
             let report = build_report(
@@ -522,8 +518,8 @@ mod tests {
                 CompletionStatus::Complete,
                 "2026-01-01T00:00:00Z".to_string(),
             );
-            write_report(&report).expect("write report");
-            let read_back = read_report("rt-1").expect("read report");
+            write_report(&report, config).expect("write report");
+            let read_back = read_report("rt-1", config).expect("read report");
             assert_eq!(read_back.run_id, report.run_id);
             assert_eq!(read_back.scenario, report.scenario);
             assert_eq!(read_back.completion_status, report.completion_status);
@@ -534,8 +530,8 @@ mod tests {
 
     #[test]
     fn read_unknown_run_id_errors() {
-        with_temp_reports_dir(|| {
-            let err = read_report("does-not-exist").unwrap_err();
+        with_temp_reports_dir(|config| {
+            let err = read_report("does-not-exist", config).unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         });
     }
@@ -547,7 +543,7 @@ mod tests {
 
     #[test]
     fn read_report_rejects_unsupported_schema_version() {
-        with_temp_reports_dir(|| {
+        with_temp_reports_dir(|config| {
             let report = build_report(
                 "bad-version",
                 &sample_result(),
@@ -557,12 +553,12 @@ mod tests {
             let mut value = serde_json::to_value(&report).expect("serialize report");
             value["schema_version"] = serde_json::json!(2);
             fs::write(
-                reports_dir().join("bad-version.json"),
+                std::path::Path::new(&config.reports_dir).join("bad-version.json"),
                 serde_json::to_string_pretty(&value).expect("serialize json"),
             )
             .expect("write report");
 
-            let err = read_report("bad-version").unwrap_err();
+            let err = read_report("bad-version", config).unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             let message = err.to_string();
             assert!(
@@ -576,9 +572,13 @@ mod tests {
 
     #[test]
     fn read_report_rejects_corrupt_json() {
-        with_temp_reports_dir(|| {
-            fs::write(reports_dir().join("corrupt.json"), "{not json").expect("write report");
-            let err = read_report("corrupt").unwrap_err();
+        with_temp_reports_dir(|config| {
+            fs::write(
+                std::path::Path::new(&config.reports_dir).join("corrupt.json"),
+                "{not json",
+            )
+            .expect("write report");
+            let err = read_report("corrupt", config).unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
                 err.to_string().contains("parse report"),

@@ -4,57 +4,62 @@
 //! Faults are injected through the target's fault-control HTTP endpoints
 //! and are always cleaned up, even if the scenario fails.
 
+use crate::config::Config;
 use crate::grafana;
 use crate::scenarios::{default_registry, FaultType, Scenario, ScenarioResult};
 use crate::target::{default_registry as target_default_registry, resolve_target, Target};
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::Client;
 use std::time::{Duration, Instant};
-/// Environment variable supplying the fault API bearer token.
+/// Environment variable that may supply the fault API bearer token.
 const FAULT_TOKEN_ENV: &str = "RENZU_FAULT_API_TOKEN";
-/// Environment variable overriding the fault expiry timeout.
+/// Environment variable that may supply the fault expiry timeout.
 const FAULT_TTL_ENV: &str = "RENZU_FAULT_TTL_SECONDS";
 const DEFAULT_FAULT_TTL_SECS: u64 = 300;
 const MAX_FAULT_TTL_SECS: u64 = 3_600;
 const FAULT_CLEANUP_GRACE_SECS: u64 = 60;
 
-/// Read the locally configured fault API token.
-fn fault_token() -> Result<String, String> {
-    std::env::var(FAULT_TOKEN_ENV)
-        .ok()
-        .map(|value| value.trim().to_string())
+/// Read the fault API bearer token from the resolved configuration.
+fn fault_token(config: &Config) -> Result<String, String> {
+    config
+        .fault_api_token
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
+        .map(str::to_string)
         .ok_or_else(|| {
-            format!("{FAULT_TOKEN_ENV} is not set; fault API requests require a bearer token")
+            format!(
+                "fault_api_token is not set; set it in config or {FAULT_TOKEN_ENV} for fault API requests"
+            )
         })
 }
 
 /// Build a bearer header from an explicit token.
 fn authorization_value(token: &str) -> Result<HeaderValue, String> {
     let value = format!("Bearer {token}");
-    HeaderValue::from_str(&value).map_err(|e| format!("invalid {FAULT_TOKEN_ENV}: {e}"))
+    HeaderValue::from_str(&value).map_err(|e| format!("invalid fault_api_token: {e}"))
 }
 
 /// Build the bearer header used for every fault-control request.
-fn fault_authorization() -> Result<HeaderValue, String> {
-    let token = fault_token()?;
+fn fault_authorization(config: &Config) -> Result<HeaderValue, String> {
+    let token = fault_token(config)?;
     authorization_value(&token)
 }
 
 /// Resolve the expiry timeout sent with fault-enable requests.
 ///
-/// An explicit `RENZU_FAULT_TTL_SECONDS` value wins. Otherwise load tests use
-/// their configured duration plus a grace period; standalone scenarios use the
-/// default. All values are bounded so a crashed runner cannot leave a fault
-/// active indefinitely.
-pub(crate) fn fault_ttl_seconds(workload_duration: Option<Duration>) -> Result<u64, String> {
-    if let Ok(value) = std::env::var(FAULT_TTL_ENV) {
-        let secs = value.trim().parse::<u64>().map_err(|_| {
-            format!("{FAULT_TTL_ENV} must be an integer between 1 and {MAX_FAULT_TTL_SECS}")
-        })?;
+/// A configured `fault_ttl_seconds` (from `renzu.json` or
+/// `RENZU_FAULT_TTL_SECONDS`) wins. Otherwise load tests use their duration
+/// plus a grace period; standalone scenarios use the default. All values are
+/// bounded so a crashed runner cannot leave a fault active indefinitely.
+pub(crate) fn fault_ttl_seconds(
+    workload_duration: Option<Duration>,
+    config: &Config,
+) -> Result<u64, String> {
+    if let Some(secs) = config.fault_ttl_seconds {
         if !(1..=MAX_FAULT_TTL_SECS).contains(&secs) {
             return Err(format!(
-                "{FAULT_TTL_ENV} must be between 1 and {MAX_FAULT_TTL_SECS} seconds"
+                "fault_ttl_seconds must be between 1 and {MAX_FAULT_TTL_SECS} seconds (set in config or {FAULT_TTL_ENV})"
             ));
         }
         return Ok(secs);
@@ -74,7 +79,7 @@ pub(crate) fn fault_ttl_seconds(workload_duration: Option<Duration>) -> Result<u
 fn fault_status_error(action: &str, path: &str, status: reqwest::StatusCode) -> String {
     match status {
         reqwest::StatusCode::UNAUTHORIZED => format!(
-            "failed to {action} fault at {path}: 401 Unauthorized; set {FAULT_TOKEN_ENV} to the target's fault API token"
+            "failed to {action} fault at {path}: 401 Unauthorized; set fault_api_token in config or {FAULT_TOKEN_ENV}"
         ),
         reqwest::StatusCode::NOT_FOUND => format!(
             "failed to {action} fault at {path}: 404 Not Found; the target fault API is disabled"
@@ -87,7 +92,11 @@ fn fault_status_error(action: &str, path: &str, status: reqwest::StatusCode) -> 
 ///
 /// # Errors
 /// Returns an error if the scenario or target is not found in the registry.
-pub async fn run_scenario(name: &str, target_name: &str) -> Result<ScenarioResult, String> {
+pub async fn run_scenario(
+    name: &str,
+    target_name: &str,
+    config: &Config,
+) -> Result<ScenarioResult, String> {
     let scenario_registry = default_registry();
     let scenario = scenario_registry
         .find(name)
@@ -102,35 +111,29 @@ pub async fn run_scenario(name: &str, target_name: &str) -> Result<ScenarioResul
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
-    let grafana_base = grafana::grafana_base_url();
-
     // Annotate the experiment window in Grafana (best-effort; failures are
     // warnings, never errors). For baseline scenarios this spans the whole
     // run; for fault scenarios it spans the enabled-fault window.
-    let annotation_id = match grafana::create_annotation(
-        &client,
-        &grafana_base,
-        &scenario.name,
-        scenario.fault.label(),
-    )
-    .await
-    {
-        Ok(id) => Some(id),
-        Err(e) => {
-            tracing::warn!("failed to create Grafana annotation: {e}");
-            None
-        }
-    };
+    let annotation_id =
+        match grafana::create_annotation(&client, config, &scenario.name, scenario.fault.label())
+            .await
+        {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::warn!("failed to create Grafana annotation: {e}");
+                None
+            }
+        };
 
     // Enable the fault (if any), run, then always clean up.
-    let ttl_seconds = fault_ttl_seconds(None)?;
-    let enable_result = enable_fault(&client, target, scenario, ttl_seconds).await;
+    let ttl_seconds = fault_ttl_seconds(None, config)?;
+    let enable_result = enable_fault(&client, target, scenario, ttl_seconds, config).await;
     let run_result = run_scenario_body(&client, target, scenario).await;
-    let disable_result = disable_fault(&client, target, scenario).await; // cleanup always runs
+    let disable_result = disable_fault(&client, target, scenario, config).await; // cleanup always runs
 
     // Close the annotation (best-effort).
     if let Some(id) = &annotation_id {
-        if let Err(e) = grafana::close_annotation(&client, &grafana_base, id).await {
+        if let Err(e) = grafana::close_annotation(&client, config, id).await {
             tracing::warn!("failed to close Grafana annotation: {e}");
         }
     }
@@ -323,15 +326,30 @@ pub(crate) async fn enable_fault(
     target: &Target,
     scenario: &Scenario,
     ttl_seconds: u64,
+    config: &Config,
 ) -> Result<(), String> {
     match &scenario.fault {
         FaultType::None => Ok(()),
         FaultType::DatabaseLatency(_) => {
-            post_fault(client, target, "/faults/database-latency", ttl_seconds).await?;
+            post_fault(
+                client,
+                target,
+                "/faults/database-latency",
+                ttl_seconds,
+                config,
+            )
+            .await?;
             Ok(())
         }
         FaultType::DownstreamTimeout(_) => {
-            post_fault(client, target, "/faults/downstream-timeout", ttl_seconds).await?;
+            post_fault(
+                client,
+                target,
+                "/faults/downstream-timeout",
+                ttl_seconds,
+                config,
+            )
+            .await?;
             Ok(())
         }
         FaultType::ControlledError(msg) => {
@@ -340,7 +358,7 @@ pub(crate) async fn enable_fault(
                 .post(target.fault_url(&format!(
                     "/faults/controlled-error?ttl_seconds={ttl_seconds}&source=cli"
                 )))
-                .header(AUTHORIZATION, fault_authorization()?)
+                .header(AUTHORIZATION, fault_authorization(config)?)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body)
                 .send()
@@ -356,16 +374,44 @@ pub(crate) async fn enable_fault(
             Ok(())
         }
         FaultType::CascadingFailure => {
-            post_fault(client, target, "/faults/database-latency", ttl_seconds).await?;
-            post_fault(client, target, "/faults/downstream-timeout", ttl_seconds).await?;
+            post_fault(
+                client,
+                target,
+                "/faults/database-latency",
+                ttl_seconds,
+                config,
+            )
+            .await?;
+            post_fault(
+                client,
+                target,
+                "/faults/downstream-timeout",
+                ttl_seconds,
+                config,
+            )
+            .await?;
             Ok(())
         }
         FaultType::CollectorUnavailable => {
-            post_fault(client, target, "/faults/otel-collector", ttl_seconds).await?;
+            post_fault(
+                client,
+                target,
+                "/faults/otel-collector",
+                ttl_seconds,
+                config,
+            )
+            .await?;
             Ok(())
         }
         FaultType::DatabaseConnectionFailure => {
-            post_fault(client, target, "/faults/database-connection", ttl_seconds).await?;
+            post_fault(
+                client,
+                target,
+                "/faults/database-connection",
+                ttl_seconds,
+                config,
+            )
+            .await?;
             Ok(())
         }
     }
@@ -376,32 +422,33 @@ pub(crate) async fn disable_fault(
     client: &Client,
     target: &Target,
     scenario: &Scenario,
+    config: &Config,
 ) -> Result<(), String> {
     match &scenario.fault {
         FaultType::None => Ok(()),
         FaultType::DatabaseLatency(_) => {
-            delete_fault(client, target, "/faults/database-latency").await?;
+            delete_fault(client, target, "/faults/database-latency", config).await?;
             Ok(())
         }
         FaultType::DownstreamTimeout(_) => {
-            delete_fault(client, target, "/faults/downstream-timeout").await?;
+            delete_fault(client, target, "/faults/downstream-timeout", config).await?;
             Ok(())
         }
         FaultType::ControlledError(_) => {
-            delete_fault(client, target, "/faults/controlled-error").await?;
+            delete_fault(client, target, "/faults/controlled-error", config).await?;
             Ok(())
         }
         FaultType::CascadingFailure => {
-            let _ = delete_fault(client, target, "/faults/database-latency").await;
-            let _ = delete_fault(client, target, "/faults/downstream-timeout").await;
+            let _ = delete_fault(client, target, "/faults/database-latency", config).await;
+            let _ = delete_fault(client, target, "/faults/downstream-timeout", config).await;
             Ok(())
         }
         FaultType::CollectorUnavailable => {
-            delete_fault(client, target, "/faults/otel-collector").await?;
+            delete_fault(client, target, "/faults/otel-collector", config).await?;
             Ok(())
         }
         FaultType::DatabaseConnectionFailure => {
-            delete_fault(client, target, "/faults/database-connection").await?;
+            delete_fault(client, target, "/faults/database-connection", config).await?;
             Ok(())
         }
     }
@@ -413,10 +460,11 @@ async fn post_fault(
     target: &Target,
     path: &str,
     ttl_seconds: u64,
+    config: &Config,
 ) -> Result<(), String> {
     let response = client
         .post(target.fault_url(&format!("{path}?ttl_seconds={ttl_seconds}&source=cli")))
-        .header(AUTHORIZATION, fault_authorization()?)
+        .header(AUTHORIZATION, fault_authorization(config)?)
         .send()
         .await
         .map_err(|e| format!("failed to enable fault at {path}: {e}"))?;
@@ -427,10 +475,15 @@ async fn post_fault(
 }
 
 /// DELETE from a fault-control endpoint to disable a fault.
-async fn delete_fault(client: &Client, target: &Target, path: &str) -> Result<(), String> {
+async fn delete_fault(
+    client: &Client,
+    target: &Target,
+    path: &str,
+    config: &Config,
+) -> Result<(), String> {
     let response = client
         .delete(target.fault_url(&format!("{path}?source=cli")))
-        .header(AUTHORIZATION, fault_authorization()?)
+        .header(AUTHORIZATION, fault_authorization(config)?)
         .send()
         .await
         .map_err(|e| format!("failed to disable fault at {path}: {e}"))?;
@@ -466,11 +519,7 @@ impl FaultType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use tokio::runtime::Runtime;
-
-    static TOKEN_ENV_LOCK: Mutex<()> = Mutex::new(());
-    static TTL_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[allow(dead_code)]
     fn test_target() -> Target {
@@ -483,39 +532,54 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fault_authorization_reads_configured_token() {
-        let _guard = TOKEN_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TOKEN_ENV).ok();
-        std::env::set_var(FAULT_TOKEN_ENV, "local-token");
-        let header = fault_authorization().expect("token should produce a header");
-        assert_eq!(header.to_str().unwrap(), "Bearer local-token");
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TOKEN_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
+    fn test_config() -> Config {
+        Config {
+            compose_file: None,
+            fault_api_token: Some("local-token".to_string()),
+            fault_ttl_seconds: None,
+            target: "local".to_string(),
+            kustomize_dir: None,
+            registry: "ghcr.io/mavomen".to_string(),
+            tempo_url: "http://127.0.0.1:3200".to_string(),
+            grafana_url: "http://127.0.0.1:3000".to_string(),
+            grafana_user: None,
+            grafana_password: None,
+            reports_dir: "./reports".to_string(),
+            environment: "local".to_string(),
+            log_level: "info".to_string(),
         }
     }
 
     #[test]
+    fn fault_authorization_reads_configured_token() {
+        let header = fault_authorization(&test_config()).expect("token should produce a header");
+        assert_eq!(header.to_str().unwrap(), "Bearer local-token");
+    }
+
+    #[test]
     fn fault_authorization_reports_missing_or_blank_token() {
-        let _guard = TOKEN_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TOKEN_ENV).ok();
-        std::env::remove_var(FAULT_TOKEN_ENV);
-        let error = fault_authorization().expect_err("missing token should fail");
+        let config = Config {
+            fault_api_token: None,
+            ..test_config()
+        };
+        let error = fault_authorization(&config).expect_err("missing token should fail");
         assert!(error.contains(FAULT_TOKEN_ENV), "unexpected error: {error}");
-        std::env::set_var(FAULT_TOKEN_ENV, "   ");
-        let error = fault_authorization().expect_err("blank token should fail");
+
+        let config = Config {
+            fault_api_token: Some("   ".to_string()),
+            ..test_config()
+        };
+        let error = fault_authorization(&config).expect_err("blank token should fail");
         assert!(error.contains(FAULT_TOKEN_ENV), "unexpected error: {error}");
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TOKEN_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
-        }
     }
 
     #[test]
     fn authorization_value_rejects_invalid_header_characters() {
         let error = authorization_value("bad\nvalue").expect_err("newline should be rejected");
-        assert!(error.contains(FAULT_TOKEN_ENV), "unexpected error: {error}");
+        assert!(
+            error.contains("fault_api_token"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]
@@ -536,43 +600,39 @@ mod tests {
 
     #[test]
     fn fault_ttl_defaults_and_derives_from_workload_duration() {
-        let _guard = TTL_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TTL_ENV).ok();
-        std::env::remove_var(FAULT_TTL_ENV);
-
-        assert_eq!(fault_ttl_seconds(None).unwrap(), DEFAULT_FAULT_TTL_SECS);
+        let config = test_config();
         assert_eq!(
-            fault_ttl_seconds(Some(Duration::from_secs(90))).unwrap(),
+            fault_ttl_seconds(None, &config).unwrap(),
+            DEFAULT_FAULT_TTL_SECS
+        );
+        assert_eq!(
+            fault_ttl_seconds(Some(Duration::from_secs(90)), &config).unwrap(),
             150
         );
         assert_eq!(
-            fault_ttl_seconds(Some(Duration::from_secs(3_600))).unwrap(),
+            fault_ttl_seconds(Some(Duration::from_secs(3_600)), &config).unwrap(),
             MAX_FAULT_TTL_SECS
         );
-
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TTL_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
-        }
     }
 
     #[test]
-    fn fault_ttl_env_override_is_bounded() {
-        let _guard = TTL_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TTL_ENV).ok();
+    fn fault_ttl_config_override_is_bounded() {
+        let config = Config {
+            fault_ttl_seconds: Some(42),
+            ..test_config()
+        };
+        assert_eq!(fault_ttl_seconds(None, &config).unwrap(), 42);
 
-        std::env::set_var(FAULT_TTL_ENV, "42");
-        assert_eq!(fault_ttl_seconds(None).unwrap(), 42);
-
-        for invalid in ["", "0", "3601", "abc"] {
-            std::env::set_var(FAULT_TTL_ENV, invalid);
-            let error = fault_ttl_seconds(None).expect_err("invalid TTL should fail");
-            assert!(error.contains(FAULT_TTL_ENV), "unexpected error: {error}");
-        }
-
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TTL_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
+        for invalid in [0, MAX_FAULT_TTL_SECS + 1] {
+            let config = Config {
+                fault_ttl_seconds: Some(invalid),
+                ..test_config()
+            };
+            let error = fault_ttl_seconds(None, &config).expect_err("invalid TTL should fail");
+            assert!(
+                error.contains("fault_ttl_seconds"),
+                "unexpected error: {error}"
+            );
         }
     }
 
@@ -583,49 +643,15 @@ mod tests {
         // The runner must still attempt cleanup (disable_fault) and return an
         // error rather than panicking, even though the run body fails.
         let runtime = Runtime::new().expect("tokio runtime");
-        let result = runtime.block_on(run_scenario("db-connection-failure", "local"));
+        let result = runtime.block_on(run_scenario(
+            "db-connection-failure",
+            "local",
+            &test_config(),
+        ));
         assert!(
             result.is_err(),
             "expected error when target is unreachable, got {:?}",
             result
         );
-    }
-
-    #[test]
-    fn run_scenario_preserves_ttl_plumbing() {
-        // Verify TTL resolution is preserved through the async path: default
-        // scenario TTL (no workload duration) is DEFAULT_FAULT_TTL_SECS.
-        let _guard = TTL_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TTL_ENV).ok();
-        std::env::remove_var(FAULT_TTL_ENV);
-
-        assert_eq!(fault_ttl_seconds(None).unwrap(), DEFAULT_FAULT_TTL_SECS);
-
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TTL_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
-        }
-    }
-
-    #[test]
-    fn run_scenario_ttl_derives_from_workload_duration_with_grace() {
-        // Verify TTL derivation: workload duration + 60s grace, clamped to max.
-        let _guard = TTL_ENV_LOCK.lock().unwrap();
-        let previous = std::env::var(FAULT_TTL_ENV).ok();
-        std::env::remove_var(FAULT_TTL_ENV);
-
-        assert_eq!(
-            fault_ttl_seconds(Some(Duration::from_secs(90))).unwrap(),
-            150
-        );
-        assert_eq!(
-            fault_ttl_seconds(Some(Duration::from_secs(3_600))).unwrap(),
-            MAX_FAULT_TTL_SECS
-        );
-
-        match previous {
-            Some(value) => std::env::set_var(FAULT_TTL_ENV, value),
-            None => std::env::remove_var(FAULT_TTL_ENV),
-        }
     }
 }

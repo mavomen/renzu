@@ -9,6 +9,7 @@
 //! interrupted (Ctrl+C) mid-test, fault cleanup is not guaranteed — this is a
 //! known limitation.
 
+use crate::config::Config;
 use crate::grafana;
 use crate::scenarios::default_registry;
 use crate::scenarios::runner;
@@ -33,22 +34,6 @@ const REQUEST_TIMEOUT_SECS: u64 = 10;
 /// Highest latency the histogram tracks (nanoseconds). Must exceed the request
 /// timeout so recorded latencies and coordinated-omission corrections fit.
 const MAX_LATENCY_NANOS: u64 = u64::MAX;
-
-/// Tempo base URL from environment, defaulting to the local Tempo HTTP API.
-fn tempo_base_url() -> String {
-    std::env::var("RENZU_TEMPO_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:3200".to_string())
-}
-
-/// Grafana base URL from environment, defaulting to local Grafana.
-fn grafana_base_url() -> String {
-    std::env::var("RENZU_GRAFANA_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
-}
 
 /// Build telemetry reference URLs (Tempo API + Grafana Explore) for a trace ID.
 fn build_telemetry_refs(trace_id: &str, tempo_base: &str, grafana_base: &str) -> Vec<String> {
@@ -90,7 +75,7 @@ struct TraceRecord {
 
 /// Select trace IDs for telemetry references: all errors + slowest N (default 5),
 /// deduplicated. Returns Tempo API + Grafana Explore URLs for each selected trace ID.
-fn select_telemetry_references(records: &[TraceRecord]) -> Vec<String> {
+fn select_telemetry_references(records: &[TraceRecord], config: &Config) -> Vec<String> {
     if records.is_empty() {
         return Vec::new();
     }
@@ -117,11 +102,13 @@ fn select_telemetry_references(records: &[TraceRecord]) -> Vec<String> {
     all_ids.sort();
     all_ids.dedup();
 
-    let tempo_base = tempo_base_url();
-    let grafana_base = grafana_base_url();
     let mut refs = Vec::new();
     for trace_id in all_ids {
-        refs.extend(build_telemetry_refs(&trace_id, &tempo_base, &grafana_base));
+        refs.extend(build_telemetry_refs(
+            &trace_id,
+            &config.tempo_url,
+            &config.grafana_url,
+        ));
     }
     refs
 }
@@ -312,7 +299,10 @@ pub fn validate_config(config: &LoadTestConfig) -> Result<(), LoadTestError> {
 /// Returns a [`LoadTestError`] if the gateway is unreachable, the fault cannot
 /// be enabled or disabled, or load generation fails. The fault is always
 /// disabled on the way out, even when load generation fails.
-pub async fn run_load_test(config: &LoadTestConfig) -> Result<LoadTestResult, LoadTestError> {
+pub async fn run_load_test(
+    config: &LoadTestConfig,
+    runtime_config: &Config,
+) -> Result<LoadTestResult, LoadTestError> {
     validate_config(config)?;
 
     let registry = default_registry();
@@ -345,13 +335,11 @@ pub async fn run_load_test(config: &LoadTestConfig) -> Result<LoadTestResult, Lo
         )));
     }
 
-    let grafana_base = grafana::grafana_base_url();
-
     // Annotate the experiment window in Grafana (best-effort; failures are
     // warnings, never errors).
     let annotation_id = match grafana::create_annotation(
         &client,
-        &grafana_base,
+        runtime_config,
         &config.scenario,
         scenario.fault.label(),
     )
@@ -367,19 +355,19 @@ pub async fn run_load_test(config: &LoadTestConfig) -> Result<LoadTestResult, Lo
     // Enable the scenario's fault (if any), then always clean up. The TTL is a
     // dead-man's switch: it outlives the planned workload but cannot pin a
     // fault open if this process crashes before cleanup.
-    let ttl_seconds =
-        runner::fault_ttl_seconds(Some(config.duration)).map_err(LoadTestError::EnableFault)?;
-    runner::enable_fault(&client, target, scenario, ttl_seconds)
+    let ttl_seconds = runner::fault_ttl_seconds(Some(config.duration), runtime_config)
+        .map_err(LoadTestError::EnableFault)?;
+    runner::enable_fault(&client, target, scenario, ttl_seconds, runtime_config)
         .await
         .map_err(LoadTestError::EnableFault)?;
 
-    let generate_result = generate_load(&client, config).await;
+    let generate_result = generate_load(&client, config, runtime_config).await;
 
-    let disable_result = runner::disable_fault(&client, target, scenario).await;
+    let disable_result = runner::disable_fault(&client, target, scenario, runtime_config).await;
 
     // Close the annotation (best-effort).
     if let Some(id) = &annotation_id {
-        if let Err(e) = grafana::close_annotation(&client, &grafana_base, id).await {
+        if let Err(e) = grafana::close_annotation(&client, runtime_config, id).await {
             tracing::warn!("failed to close Grafana annotation: {e}");
         }
     }
@@ -410,6 +398,7 @@ pub async fn run_load_test(config: &LoadTestConfig) -> Result<LoadTestResult, Lo
 async fn generate_load(
     client: &Client,
     config: &LoadTestConfig,
+    runtime_config: &Config,
 ) -> Result<LoadTestResult, LoadTestError> {
     let start = Instant::now();
     let deadline = start + config.duration;
@@ -457,7 +446,7 @@ async fn generate_load(
         0.0
     };
     let latency = compute_latency_stats_from_histogram(&histogram);
-    let telemetry_references = select_telemetry_references(&trace_records);
+    let telemetry_references = select_telemetry_references(&trace_records, runtime_config);
 
     Ok(LoadTestResult {
         run_id: String::new(),
@@ -804,6 +793,41 @@ mod tests {
         }
     }
 
+    fn runtime_config() -> Config {
+        Config {
+            compose_file: None,
+            fault_api_token: None,
+            fault_ttl_seconds: None,
+            target: "local".to_string(),
+            kustomize_dir: None,
+            registry: "ghcr.io/mavomen".to_string(),
+            tempo_url: "http://127.0.0.1:3200".to_string(),
+            grafana_url: "http://127.0.0.1:3000".to_string(),
+            grafana_user: None,
+            grafana_password: None,
+            reports_dir: "./reports".to_string(),
+            environment: "local".to_string(),
+            log_level: "info".to_string(),
+        }
+    }
+
+    #[test]
+    fn selected_telemetry_refs_use_resolved_urls() {
+        let records = vec![TraceRecord {
+            trace_id: "abc123".to_string(),
+            latency_nanos: 1_000_000,
+            success: true,
+        }];
+        let config = Config {
+            tempo_url: "http://tempo:3200/".to_string(),
+            grafana_url: "http://grafana:3000/".to_string(),
+            ..runtime_config()
+        };
+        let refs = select_telemetry_references(&records, &config);
+        assert_eq!(refs[0], "http://tempo:3200/api/traces/abc123");
+        assert!(refs[1].starts_with("http://grafana:3000/explore?"));
+    }
+
     #[test]
     fn telemetry_refs_use_tempo_and_grafana_urls() {
         let refs =
@@ -950,7 +974,7 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .expect("client should build");
-        let result = generate_load(&client, &config)
+        let result = generate_load(&client, &config, &runtime_config())
             .await
             .expect("loadgen should run");
         assert!(result.total > 0, "should have made requests");
@@ -971,7 +995,7 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .expect("client should build");
-        let result = generate_load(&client, &config)
+        let result = generate_load(&client, &config, &runtime_config())
             .await
             .expect("loadgen should run");
         assert!(result.total > 0, "should have made requests");

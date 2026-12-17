@@ -55,9 +55,13 @@ pub struct Deltas {
 ///
 /// Unknown or unreadable run IDs surface as [`std::io::Error`]; the caller is
 /// responsible for converting them to [`crate::CliError`] messages.
-pub fn compare(left_run_id: &str, right_run_id: &str) -> io::Result<Comparison> {
-    let left = crate::report::read_report(left_run_id)?;
-    let right = crate::report::read_report(right_run_id)?;
+pub fn compare(
+    left_run_id: &str,
+    right_run_id: &str,
+    config: &crate::config::Config,
+) -> io::Result<Comparison> {
+    let left = crate::report::read_report(left_run_id, config)?;
+    let right = crate::report::read_report(right_run_id, config)?;
     Ok(compare_reports(&left, &right))
 }
 
