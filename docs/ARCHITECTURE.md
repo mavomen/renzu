@@ -23,7 +23,7 @@ Update the markers as components land. Keep this file short; move detail into `d
 
 Renzu Observability is a local-first laboratory for reproducing, observing, and diagnosing distributed-system failures. It runs on one developer machine under Docker Compose and is controlled through a Rust CLI, `renzu`.
 
-It composes existing observability tools. It does not replace Prometheus, Grafana, Tempo, Loki, or the OpenTelemetry Collector, and it does not implement its own storage or tracing backend. The Rust code in this project is the demo services, the load generator, the fault-injection controls, the report generator, and the CLI.
+It composes existing observability tools. It does not replace Prometheus, Grafana, Tempo, Loki, or the OpenTelemetry Collector, and it does not implement its own storage or tracing backend. It is not a production monitoring platform and does not provide production access control, retention, alert routing, or multi-tenancy. The Rust code in this project is the demo services, the load generator, the fault-injection controls, the report generator, and the CLI.
 
 ---
 
