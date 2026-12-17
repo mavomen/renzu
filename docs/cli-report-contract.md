@@ -1,10 +1,11 @@
 # CLI and report contract (v1)
 
-**Status:** Implemented for A-04 and A-14; configuration contract added by A-07.
+**Status:** Implemented for A-04 and A-14; configuration contract added by A-07;
+`doctor` output added by A-08.
 **Applies to:** `renzu report`, `renzu compare`, `renzu diagnose`,
-`renzu version`, `renzu config validate`, and the report files they read. Other
-command surfaces (`verify`, `doctor`, global `--output json|text`) are out of
-scope and belong to A-02, A-08, and A-19.
+`renzu version`, `renzu config validate`, `renzu doctor`, and the report files
+they read. Other command surfaces (`verify`, global `--output json|text`) are
+out of scope and belong to A-02 and A-19.
 
 ## Versioned artifacts
 
@@ -16,11 +17,12 @@ scope and belong to A-02, A-08, and A-19.
 | `version --json` envelope | `schema_version` | 1 | `renzu::CLI_OUTPUT_SCHEMA_VERSION` |
 | `report --json` output | `schema_version` | 1 | the report file itself |
 | Resolved `Config` | `config_schema_version` | 1 | `config::CONFIG_SCHEMA_VERSION` |
+| `doctor --json` envelope | `schema_version` | 1 | `doctor::DOCTOR_OUTPUT_SCHEMA_VERSION` |
 
-The on-disk report schema, the CLI output envelope, and the configuration
-contract are versioned **independently**: a report file may gain fields without
-changing `compare --json`, and the config contract may change without bumping
-either output schema. All three start at version 1.
+The on-disk report schema, the CLI output envelope, the configuration contract,
+and doctor output are versioned **independently**: a report file may gain fields
+without changing `compare --json`, and the config contract may change without
+bumping either output schema. All four start at version 1.
 
 ## Report file schema v1
 
@@ -73,6 +75,7 @@ Run IDs are `<scenario>-<epoch-ms>`.
 | `compare <left> <right>` | deterministic side-by-side table | versioned JSON envelope |
 | `diagnose <id>` | deterministic hypothesis list | versioned JSON envelope |
 | `version` | package and schema version text | versioned JSON envelope |
+| `doctor` | deterministic check list with fixes | doctor-schema JSON envelope |
 
 Text layout is stable within output schema v1: labels and their order do not
 change arbitrarily. JSON is the machine-readable contract; text is for humans
@@ -95,6 +98,16 @@ then id.
 `renzu -V` print the package version only. Version output does not load
 configuration, so it succeeds with a missing or invalid config.
 
+`doctor --json` fields: `schema_version`, `target`, `ok`, and `checks`. Each
+check has `name`, `status` (`ok`, `fail`, or `skip`), `detail`, and `fix`
+(`null` unless the check failed). Check order is stable: `config`, then
+Docker CLI, Compose V2, daemon, and required ports for the `local` target (one
+`local prerequisites` `skip` check for other targets), then `reports_dir`.
+Failed checks are results: the envelope is printed to stdout and the command
+exits 1. Doctor checks are advisory: a free port can be taken before `renzu up`.
+The doctor schema is intentionally not added to `version --json`; it is reported
+by the doctor envelope itself.
+
 ### Configuration contract v1
 
 `renzu config validate` prints `config schema version: 1` followed by a
@@ -113,11 +126,14 @@ load test. `config validate` shows `300 (derived)` for an unset value; it never
 presents a derived value as explicitly configured.
 
 Every command except `version` loads and validates configuration before its
-handler runs. Invalid configuration exits 2 and writes no result to stdout.
-`fault_api_token` and `grafana_password` are always redacted. Telemetry
-initialization is the documented exception: it reads `RENZU_ENVIRONMENT` and
-`RENZU_LOG_LEVEL` directly before CLI parsing because the tracing subscriber is
-installed first.
+handler runs. Invalid configuration exits 2 and writes no result to stdout. All
+commands print `fix: <remediation>` with the error, using
+`ConfigError::fix_hint()`. `doctor` is the one exception that renders a config
+error itself: it writes `[fail] config: <error>` and `fix: <remediation>` to
+stderr and still exits 2 with no stdout result. `fault_api_token` and
+`grafana_password` are always redacted. Telemetry initialization is the
+documented exception: it reads `RENZU_ENVIRONMENT` and `RENZU_LOG_LEVEL`
+directly before CLI parsing because the tracing subscriber is installed first.
 
 Incompatible runs and zero-request runs are **successful** results (exit 0).
 They are flagged in the output (`compatible: false` with a reason, or
@@ -138,9 +154,9 @@ comparison or a healthy diagnosis.
 
 | Code | Meaning | Examples |
 |---:|---|---|
-| 0 | Success | Report printed; incompatible/insufficient-data result reported. |
+| 0 | Success | Report printed; incompatible/insufficient-data result reported; all doctor checks passed. |
 | 2 | Usage or config parse error | Unknown flag, missing argument, invalid `renzu.json`, invalid value. |
-| 1 | Command failure | Unknown run ID, unreadable/corrupt/unsupported report, internal error. |
+| 1 | Command failure | Unknown run ID, unreadable/corrupt/unsupported report, doctor prerequisite failure, internal error. |
 
 `--help` exits 0. Clap usage errors use clap's exit code (2). Command errors are
 mapped centrally through `CliError::exit_code()`; per-command handlers return a
@@ -148,7 +164,7 @@ mapped centrally through `CliError::exit_code()`; per-command handlers return a
 
 ## Versioning policy
 
-- All three schema versions start at 1 and change only by maintainer decision.
+- All four schema versions start at 1 and change only by maintainer decision.
 - Backward-compatible additions keep the same version. Readers ignore unknown
   fields; new fields need serde defaults when read from older files. The config
   file rejects unknown fields, so a new config key is additive only when the

@@ -1,0 +1,53 @@
+# Troubleshooting with `renzu doctor`
+
+`renzu doctor` is a read-only local preflight. It checks prerequisites before
+`renzu up` and prints a concrete fix for every problem it finds.
+
+```bash
+cargo run -p renzu -- doctor
+cargo run -p renzu -- doctor --json
+```
+
+Text output is deterministic: one `[ok]`, `[fail]`, or `[skip]` line per check.
+A failed check is followed by a `fix:` line. `doctor --json` emits a versioned
+envelope with `schema_version`, `target`, `ok`, and `checks`; each check has
+`name`, `status`, `detail`, and `fix`.
+
+Exit codes follow the [CLI contract](../cli-report-contract.md):
+
+| Code | Meaning |
+|---:|---|
+| 0 | No required check failed. |
+| 1 | At least one prerequisite failed; see the `fix:` line. |
+| 2 | Invalid config or usage error. The diagnostic goes to stderr and stdout stays empty. |
+
+## Checks and fixes
+
+| Check | Failure means | Fix |
+|---|---|---|
+| `config` | The resolved configuration is invalid. A config error is emitted before any other check runs. | Correct the named field in `renzu.json` or its `RENZU_*` variable. The `fix:` line names `--config <path>`, `RENZU_CONFIG_FILE`, or the field. Run `renzu config validate` for a redacted summary. |
+| `docker` | `docker --version` is unavailable or failed. | Install Docker Engine with Compose V2. |
+| `compose` | `docker compose version` failed. | Install the Docker Compose V2 plugin. |
+| `docker daemon` | `docker info` cannot reach the daemon. | Start the Docker daemon and re-run doctor. |
+| `port <n>` | A required loopback port is already bound. | Stop the conflicting process, or map a different host port in an untracked Compose override and pass it with `RENZU_COMPOSE_OVERRIDE=<file>`. See the [local infrastructure runbook](local-infrastructure.md). |
+| `reports_dir` | The resolved reports directory, or its nearest existing ancestor, is not writable; or the path exists but is not a directory. | Set `RENZU_REPORTS_DIR` to a writable directory or fix permissions on the named path. |
+
+Required ports are `3000`, `3100`, `3200`, `4317`, `4318`, `4319`, `8080`,
+`8081`, `9090`, `9464`, and `13133`. Host port `5432` is opt-in through
+`compose.local.yaml` and is not checked. Port checks are advisory: a port that
+is free during doctor can be taken before `renzu up`.
+
+If the resolved target is not `local`, Docker, Compose, and port checks are
+reported as one `skip` check. Doctor does not validate Kubernetes prerequisites;
+that remains best-effort.
+
+Doctor never prints `fault_api_token` or `grafana_password`. It does not create
+the reports directory; when the directory is missing it probes the nearest
+existing ancestor and reports that the directory will be created on first use.
+
+## Not yet covered
+
+Docker/Compose version reporting, identifying the process that owns a
+conflicting port, enumerating missing `.env`/config keys, and deeper writability
+checks are planned for A-15. `renzu verify` (A-02) covers end-to-end proofs after
+the stack is running.

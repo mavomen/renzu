@@ -11,6 +11,7 @@
 mod compare;
 mod config;
 mod diagnose;
+mod doctor;
 mod grafana;
 mod loadgen;
 mod overhead;
@@ -252,6 +253,12 @@ enum Command {
         /// Whether telemetry was enabled during measurement (for comparison).
         #[arg(long, default_value = "true")]
         telemetry_on: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Check local prerequisites and print actionable fixes.
+    Doctor {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value = "false")]
         json: bool,
@@ -598,10 +605,17 @@ where
         | Command::Down { target, .. } => target.as_deref(),
         _ => None,
     };
-    let config = match config::Config::load(cli.config.as_deref(), cli_target) {
+    let config_result = config::Config::load(cli.config.as_deref(), cli_target);
+    if let (Command::Doctor { .. }, Err(err)) = (&cli.command, &config_result) {
+        // Doctor is the only command that renders config errors itself. It still
+        // exits 2 and writes no result to stdout, preserving the startup contract.
+        eprintln!("[fail] config: {err}\nfix: {}", err.fix_hint());
+        return ExitCode::from(2);
+    }
+    let config = match config_result {
         Ok(config) => config,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{err}\nfix: {}", err.fix_hint());
             return ExitCode::from(2);
         }
     };
@@ -708,6 +722,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 config,
             )
         }),
+        Command::Doctor { json } => run_or_report(move || doctor::doctor_command(config, json)),
         Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),

@@ -47,22 +47,25 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 2. Opt into local-only credentials and PostgreSQL host publication.
+# 2. Check local prerequisites (Docker, ports, config, reports dir).
+cargo run -p renzu -- doctor
+
+# 3. Opt into local-only credentials and PostgreSQL host publication.
 cp .env.example .env
 COMPOSE_FILES=(-f compose.yaml -f compose.local.yaml)
 
-# 3. Start the stack.
+# 4. Start the stack.
 docker compose "${COMPOSE_FILES[@]}" up -d
 
-# 4. Generate traffic.
+# 5. Generate traffic.
 curl -fsS http://127.0.0.1:8080/health
 curl -fsS http://127.0.0.1:8080/order/demo-1
 
-# 5. Inspect telemetry in Grafana at http://127.0.0.1:3000.
+# 6. Inspect telemetry in Grafana at http://127.0.0.1:3000.
 #    Login comes from .env; the example values are local-only admin / admin.
 #    Explore -> Tempo for traces, Loki for logs, Prometheus for metrics.
 
-# 6. Tear down. Add -v to remove named volumes.
+# 7. Tear down. Add -v to remove named volumes.
 docker compose "${COMPOSE_FILES[@]}" down
 ```
 
@@ -154,6 +157,7 @@ them after a transient export outage.
 ## CLI workflow
 
 ```bash
+cargo run -p renzu -- doctor
 cargo run -p renzu -- --help
 cargo run -p renzu -- scenario list
 cargo run -p renzu -- load-test --scenario baseline --duration 10 --rate 20
@@ -161,6 +165,13 @@ cargo run -p renzu -- report <run-id>
 cargo run -p renzu -- compare <baseline-run-id> <comparison-run-id>
 cargo run -p renzu -- diagnose <run-id>
 ```
+
+`renzu doctor` checks the resolved config, Docker CLI, Compose V2, Docker daemon,
+the loopback ports published by `compose.yaml`, and the resolved `reports_dir`.
+Every failed check names the problem and a concrete fix; it exits 0 when all
+checks pass, 1 when a prerequisite fails, and 2 for a config or usage error.
+Port checks are advisory: another process can bind a port after doctor runs.
+See [the troubleshooting runbook](docs/runbooks/troubleshooting.md) for fixes.
 
 A load test writes `./reports/<run-id>.json`, or the `reports_dir` resolved by
 `Config` (`RENZU_REPORTS_DIR` > config file > default). Reports include Tempo
@@ -173,13 +184,15 @@ on their default loopback ports.
 
 ### Output modes and exit codes
 
-`report`, `compare`, and `diagnose` print deterministic human-readable text by
-default and emit stable JSON with `--json`. On-disk reports use schema version
-1, carried in `schema_version`; `compare --json` and `diagnose --json` use a
-separately versioned CLI output envelope, also at version 1. Command results go
-to stdout; command errors and structured warnings go to stderr. Exit codes are
-stable: `0` success, `2` usage or config parse error, and `1` command failure
-(unknown run ID, unreadable or unsupported report, or internal error).
+`report`, `compare`, `diagnose`, `version`, and `doctor` print deterministic
+human-readable text by default and emit stable JSON with `--json`. On-disk
+reports use schema version 1, carried in `schema_version`; `compare --json`,
+`diagnose --json`, and `version --json` use a separately versioned CLI output
+envelope, also at version 1. `doctor --json` has its own v1 schema envelope.
+Command results go to stdout; command errors and structured warnings go to
+stderr. Exit codes are stable: `0` success, `2` usage or config parse error, and
+`1` command failure (unknown run ID, unreadable or unsupported report, doctor
+prerequisite failure, or internal error).
 See [the CLI/report contract](docs/cli-report-contract.md) for field and
 compatibility rules.
 
@@ -262,5 +275,6 @@ exporters and must target `4318`.
 - `docs/ARCHITECTURE.md` and `docs/decisions/` — architecture and ADRs.
 - `docs/LIMITATIONS.md` — what Renzu does not do.
 - `docs/runbooks/local-infrastructure.md` — ports, health checks, and smoke tests.
+- `docs/runbooks/troubleshooting.md` — `renzu doctor` checks and concrete fixes.
 - `docs/experiments/connection-pool-exhaustion.md` — published incident walkthrough.
 - `TODO.md` — maintainer-owned next actions (local file, not committed).

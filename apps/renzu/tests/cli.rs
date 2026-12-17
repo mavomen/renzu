@@ -548,6 +548,160 @@ fn report_uses_reports_dir_from_config_file() {
     let _ = fs::remove_dir_all(&reports_dir);
 }
 
+#[test]
+fn doctor_text_and_json_use_versioned_output() {
+    let config_dir = temp_config_dir();
+    let reports_dir = temp_reports_dir();
+    let config_path = config_dir.join("renzu.json");
+    let config = serde_json::json!({
+        "target": "local",
+        "reports_dir": reports_dir.to_string_lossy(),
+    });
+    fs::write(&config_path, config.to_string()).expect("write config fixture");
+
+    let text = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("RENZU_REPORTS_DIR")
+        .arg("doctor")
+        .output()
+        .expect("execute renzu");
+    assert!(
+        matches!(text.status.code(), Some(0) | Some(1)),
+        "doctor must not hit a config error: {}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.starts_with("renzu doctor (target: local)\n"),
+        "unexpected doctor text: {stdout}"
+    );
+    assert!(
+        stdout.contains("[ok] config:"),
+        "missing config check: {stdout}"
+    );
+
+    let json = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("RENZU_REPORTS_DIR")
+        .args(["doctor", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert!(
+        matches!(json.status.code(), Some(0) | Some(1)),
+        "doctor --json must not hit a config error: {}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("stdout must be doctor JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["target"], "local");
+    let checks = value["checks"].as_array().expect("checks array");
+    assert!(checks.len() >= 2, "expected multiple checks: {checks:?}");
+    assert_eq!(checks[0]["name"], "config");
+    assert_eq!(checks[0]["status"], "ok");
+
+    let _ = fs::remove_dir_all(&config_dir);
+    let _ = fs::remove_dir_all(&reports_dir);
+}
+
+#[test]
+fn doctor_reports_unwritable_reports_dir_with_fix() {
+    let config_dir = temp_config_dir();
+    let config_path = config_dir.join("renzu.json");
+    let config = serde_json::json!({ "reports_dir": "/proc/renzu-doctor-no-write" });
+    fs::write(&config_path, config.to_string()).expect("write config fixture");
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("RENZU_REPORTS_DIR")
+        .args(["doctor", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(1));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be doctor JSON");
+    assert_eq!(value["ok"], false);
+    let checks = value["checks"].as_array().expect("checks array");
+    let reports = checks
+        .iter()
+        .find(|check| check["name"] == "reports_dir")
+        .expect("reports_dir check");
+    assert_eq!(reports["status"], "fail");
+    assert!(reports["fix"].as_str().is_some());
+
+    let _ = fs::remove_dir_all(&config_dir);
+}
+
+#[test]
+fn doctor_invalid_config_exits_two_without_stdout() {
+    for args in [vec!["doctor"], vec!["doctor", "--json"]] {
+        let output = renzu()
+            .env_remove("RENZU_CONFIG_FILE")
+            .env("RENZU_FAULT_TTL_SECONDS", "0")
+            .args(args)
+            .output()
+            .expect("execute renzu");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty(), "stdout: {:?}", output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("fault_ttl_seconds") && stderr.contains("fix:"),
+            "stderr missing actionable config error: {stderr}"
+        );
+    }
+
+    let output = renzu()
+        .env_remove("RENZU_CONFIG_FILE")
+        .env("RENZU_FAULT_TTL_SECONDS", "0")
+        .args(["config", "validate"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("fix:"),
+        "startup error should include a fix hint: {stderr}"
+    );
+}
+
+#[test]
+fn doctor_never_prints_secrets() {
+    let config_dir = temp_config_dir();
+    let reports_dir = temp_reports_dir();
+    let config_path = config_dir.join("renzu.json");
+    let config = serde_json::json!({
+        "reports_dir": reports_dir.to_string_lossy(),
+        "fault_api_token": "doctor-token-canary",
+        "grafana_password": "doctor-password-canary",
+    });
+    fs::write(&config_path, config.to_string()).expect("write config fixture");
+
+    let output = renzu()
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("RENZU_REPORTS_DIR")
+        .args(["doctor", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert!(matches!(output.status.code(), Some(0) | Some(1)));
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!combined.contains("doctor-token-canary"), "token leaked");
+    assert!(
+        !combined.contains("doctor-password-canary"),
+        "password leaked"
+    );
+
+    let _ = fs::remove_dir_all(&config_dir);
+    let _ = fs::remove_dir_all(&reports_dir);
+}
+
 fn temp_config_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
