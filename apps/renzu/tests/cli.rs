@@ -1,8 +1,9 @@
 use renzu::run;
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[test]
 fn help_exits_zero() {
@@ -393,6 +394,72 @@ fn temp_config_dir() -> PathBuf {
     dir
 }
 
+static NEXT_CONTRACT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
+
+fn temp_reports_dir() -> PathBuf {
+    let n = NEXT_CONTRACT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("renzu-contract-cli-test-{nanos}-{n}"));
+    fs::create_dir_all(&dir).expect("create temp reports dir");
+    dir
+}
+
+fn write_report_fixture(
+    dir: &Path,
+    run_id: &str,
+    scenario: &str,
+    total: u64,
+    failed: u64,
+    throughput: f64,
+    schema_version: u32,
+) {
+    let successful = total - failed;
+    let json = format!(
+        r#"{{
+  "run_id": "{run_id}",
+  "scenario": "{scenario}",
+  "start_time": "2026-01-01T00:00:00Z",
+  "duration_secs": 10,
+  "completion_status": "complete",
+  "workload": {{"scenario": "{scenario}", "duration_secs": 10, "kind": "rate", "value": 20, "url": "http://127.0.0.1:8080/health"}},
+  "counts": {{"total": {total}, "successful": {successful}, "failed": {failed}}},
+  "latency": {{"count": {total}, "min_ms": 1.0, "max_ms": 10.0, "mean_ms": 5.0, "p50_ms": 5.0, "p95_ms": 9.0, "p99_ms": 10.0}},
+  "throughput_rps": {throughput},
+  "telemetry_references": [],
+  "warnings": [],
+  "schema_version": {schema_version}
+}}"#
+    );
+    fs::write(dir.join(format!("{run_id}.json")), json).expect("write report fixture");
+}
+
+fn renzu_with_reports(dir: &Path) -> std::process::Command {
+    let mut command = renzu();
+    command.env("RENZU_REPORTS_DIR", dir);
+    command
+}
+
+fn assert_failure(output: &std::process::Output, marker: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "expected command failure, stderr: {stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "failure must not write to stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        stderr.contains(marker),
+        "stderr missing {marker:?}: {stderr}"
+    );
+}
+
 const LOCAL_GRAFANA_USER: &str = "admin";
 const LOCAL_GRAFANA_PASSWORD: &str = "admin";
 const LOCAL_FAULT_API_TOKEN: &str = "local-fault-token";
@@ -661,4 +728,261 @@ fn db_connection_failure_scenario_repro_and_recovery() {
         "renzu down failed: {}",
         String::from_utf8_lossy(&down.stderr)
     );
+}
+
+#[test]
+fn report_text_and_json_success_have_stable_markers() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "contract-report", "baseline", 100, 0, 10.0, 1);
+
+    let text = renzu_with_reports(&dir)
+        .args(["report", "contract-report"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(text.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&text.stderr).is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    for marker in [
+        "Report for run contract-report",
+        "schema version:    1",
+        "scenario:          baseline",
+        "requests:          100 total, 100 successful, 0 failed",
+        "throughput:        10.00 req/s",
+        "latency p95:       9.00 ms",
+    ] {
+        assert!(stdout.contains(marker), "text missing {marker:?}: {stdout}");
+    }
+
+    let json = renzu_with_reports(&dir)
+        .args(["report", "contract-report", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(json.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("stdout must be valid report JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["run_id"], "contract-report");
+    assert_eq!(value["scenario"], "baseline");
+    assert_eq!(value["counts"]["total"], 100);
+}
+
+#[test]
+fn report_text_and_json_unknown_run_exit_one() {
+    let dir = temp_reports_dir();
+    for extra in [None, Some("--json")] {
+        let mut command = renzu_with_reports(&dir);
+        command.args(["report", "missing-report"]);
+        if let Some(flag) = extra {
+            command.arg(flag);
+        }
+        assert_failure(
+            &command.output().expect("execute renzu"),
+            "unknown run id: missing-report",
+        );
+    }
+}
+
+#[test]
+fn report_rejects_unsupported_schema_and_corrupt_json() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "future-report", "baseline", 10, 0, 10.0, 2);
+    fs::write(dir.join("broken.json"), "{not json").expect("write corrupt fixture");
+
+    for (run_id, marker) in [
+        ("future-report", "unsupported report schema_version 2"),
+        ("broken", "parse report"),
+    ] {
+        for extra in [None, Some("--json")] {
+            let mut command = renzu_with_reports(&dir);
+            command.args(["report", run_id]);
+            if let Some(flag) = extra {
+                command.arg(flag);
+            }
+            let output = command.output().expect("execute renzu");
+            assert_failure(&output, marker);
+            if run_id == "future-report" {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains("supported version is 1"),
+                    "stderr missing guidance: {stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn compare_json_success_has_versioned_envelope() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "cmp-left", "baseline", 100, 0, 10.0, 1);
+    write_report_fixture(&dir, "cmp-right", "baseline", 120, 0, 12.0, 1);
+
+    let output = renzu_with_reports(&dir)
+        .args(["compare", "cmp-left", "cmp-right", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid comparison JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["left_run_id"], "cmp-left");
+    assert_eq!(value["right_run_id"], "cmp-right");
+    assert_eq!(value["compatible"], true);
+    assert!(value["incompatibility_reason"].is_null());
+    assert_eq!(value["deltas"]["throughput_rps"]["absolute"], 2.0);
+    assert_eq!(value["deltas"]["total"]["absolute"], 20.0);
+}
+
+#[test]
+fn compare_json_flags_incompatible_runs() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "cmp-incompat-left", "baseline", 100, 0, 10.0, 1);
+    write_report_fixture(&dir, "cmp-incompat-right", "faulted", 80, 0, 8.0, 1);
+
+    let output = renzu_with_reports(&dir)
+        .args([
+            "compare",
+            "cmp-incompat-left",
+            "cmp-incompat-right",
+            "--json",
+        ])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid comparison JSON");
+    assert_eq!(value["compatible"], false);
+    assert!(
+        value["incompatibility_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("scenario differs")),
+        "unexpected reason: {}",
+        value["incompatibility_reason"]
+    );
+}
+
+#[test]
+fn compare_text_and_json_unknown_run_exit_one() {
+    let dir = temp_reports_dir();
+    for extra in [None, Some("--json")] {
+        let mut command = renzu_with_reports(&dir);
+        command.args(["compare", "missing-left", "missing-right"]);
+        if let Some(flag) = extra {
+            command.arg(flag);
+        }
+        assert_failure(
+            &command.output().expect("execute renzu"),
+            "unknown run id: missing-left",
+        );
+    }
+}
+
+#[test]
+fn compare_rejects_unsupported_schema() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "cmp-supported", "baseline", 100, 0, 10.0, 1);
+    write_report_fixture(&dir, "cmp-future", "baseline", 100, 0, 10.0, 2);
+
+    for extra in [None, Some("--json")] {
+        let mut command = renzu_with_reports(&dir);
+        command.args(["compare", "cmp-supported", "cmp-future"]);
+        if let Some(flag) = extra {
+            command.arg(flag);
+        }
+        assert_failure(
+            &command.output().expect("execute renzu"),
+            "unsupported report schema_version 2",
+        );
+    }
+}
+
+#[test]
+fn diagnose_text_and_json_success_have_stable_markers() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "diag-run", "baseline", 100, 10, 8.0, 1);
+
+    let text = renzu_with_reports(&dir)
+        .args(["diagnose", "diag-run"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(text.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    for marker in [
+        "Diagnosis for run diag-run",
+        "hypotheses:",
+        "elevated-error-rate",
+        "kind: inference",
+    ] {
+        assert!(stdout.contains(marker), "text missing {marker:?}: {stdout}");
+    }
+
+    let json = renzu_with_reports(&dir)
+        .args(["diagnose", "diag-run", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(json.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("stdout must be valid diagnosis JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["run_id"], "diag-run");
+    assert_eq!(value["insufficient_data"], false);
+    assert!(
+        value["hypotheses"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|h| h["id"] == "elevated-error-rate")),
+        "unexpected hypotheses: {}",
+        value["hypotheses"]
+    );
+}
+
+#[test]
+fn diagnose_text_and_json_insufficient_data_exit_zero() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "diag-empty", "baseline", 0, 0, 0.0, 1);
+
+    let text = renzu_with_reports(&dir)
+        .args(["diagnose", "diag-empty"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(text.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.contains("insufficient data: no requests recorded"),
+        "stdout: {stdout}"
+    );
+
+    let json = renzu_with_reports(&dir)
+        .args(["diagnose", "diag-empty", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(json.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("stdout must be valid diagnosis JSON");
+    assert_eq!(value["insufficient_data"], true);
+    assert_eq!(value["hypotheses"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn diagnose_text_and_json_unknown_run_exit_one() {
+    let dir = temp_reports_dir();
+    for extra in [None, Some("--json")] {
+        let mut command = renzu_with_reports(&dir);
+        command.args(["diagnose", "missing-diagnosis"]);
+        if let Some(flag) = extra {
+            command.arg(flag);
+        }
+        assert_failure(
+            &command.output().expect("execute renzu"),
+            "unknown run id: missing-diagnosis",
+        );
+    }
 }

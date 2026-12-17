@@ -17,6 +17,7 @@ platform. There are no releases or published images.
 - [SECURITY.md](SECURITY.md) — security reporting channel and fault API threat model
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributor workflow and architectural decision process
 - [docs/THIRD-PARTY-LICENSES.md](docs/THIRD-PARTY-LICENSES.md) — third-party image licenses
+- [docs/cli-report-contract.md](docs/cli-report-contract.md) — report schema, CLI output modes, and exit codes
 
 ## What you can do with it
 
@@ -158,6 +159,7 @@ cargo run -p renzu -- scenario list
 cargo run -p renzu -- load-test --scenario baseline --duration 10 --rate 20
 cargo run -p renzu -- report <run-id>
 cargo run -p renzu -- compare <baseline-run-id> <comparison-run-id>
+cargo run -p renzu -- diagnose <run-id>
 ```
 
 A load test writes `./reports/<run-id>.json` (override with
@@ -167,6 +169,18 @@ the services extract and inject W3C Trace Context, so gateway and orders spans
 share that trace ID. Links remain best-effort because they depend on export
 timing. Set `RENZU_TEMPO_URL` and `RENZU_GRAFANA_URL` if those services are not
 on their default loopback ports.
+
+### Output modes and exit codes
+
+`report`, `compare`, and `diagnose` print deterministic human-readable text by
+default and emit stable JSON with `--json`. On-disk reports use schema version
+1, carried in `schema_version`; `compare --json` and `diagnose --json` use a
+separately versioned CLI output envelope, also at version 1. Command results go
+to stdout; command errors and structured warnings go to stderr. Exit codes are
+stable: `0` success, `2` usage or config parse error, and `1` command failure
+(unknown run ID, unreadable or unsupported report, or internal error).
+See [the CLI/report contract](docs/cli-report-contract.md) for field and
+compatibility rules.
 
 `up`, `status`, and `down` use `compose.yaml` with the `compose.local.yaml`
 overlay from the current directory unless `RENZU_COMPOSE_FILE` or

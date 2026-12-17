@@ -35,6 +35,14 @@
 
 All features begin as `PLANNED`. Update counts and statuses as implementation progresses.
 
+### Phase 1 status (`A-*` tasks)
+
+Phase 1 tasks are tracked in `TODO.md`. One contract task is currently active:
+
+| Task | Status | Scope |
+|---|---|---|
+| A-04: Stabilize CLI/report contract | `PROPOSED DONE` (awaiting maintainer confirmation) | Report schema v1, stable exit codes, and text/JSON output for `report`, `compare`, `diagnose`. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0011-cli-report-contract.md`. `verify`, `doctor`, and global `--output` are out of scope. |
+
 ### Milestone-to-feature mapping
 
 | PRD milestone | Features |
