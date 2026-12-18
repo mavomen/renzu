@@ -59,6 +59,25 @@ Next steps:
 4. If a port is in use, stop the conflicting process or pass an untracked
    Compose override with `--compose-file`.
 
+## Actionable command failures
+
+Commands report failures on stderr with a stable category and a concrete `fix:`
+line. The categories are `usage error` (exit 2), `orchestration error` (exit 1),
+and `internal error` (exit 1); doctor config errors remain the documented
+`[fail] config:` form (exit 2).
+
+| Failure | What the fix line tells you |
+|---|---|
+| Missing Docker/Compose or unreachable daemon | Install Compose V2, start the Docker daemon, or grant daemon access. |
+| Port conflict during `renzu up` | Free the conflicting port or stop the process holding it, then run `renzu doctor` and retry. |
+| Gateway, `/ready`, `/health`, `/db/health`, fault-control, or load-test endpoint unreachable | Confirm the local stack is running with `renzu status`, check the configured URL, and run `renzu doctor`. |
+| Invalid config | Correct the named field or `RENZU_*` variable, or pass `--config <path>`. |
+| Unknown command or flag | Run `renzu --help` for the supported commands and flags. |
+
+`renzu load-test --url` selects the request target; the gateway health check is
+performed against the resolved local target. A connection refusal at either
+endpoint means the local stack is not ready, so no fault is enabled.
+
 ## Not yet covered
 
 Docker/Compose version reporting, identifying the process that owns a

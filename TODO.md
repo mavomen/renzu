@@ -8,12 +8,14 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 - A-04 is merged to local `develop` as `fbffdf4`; A-14 is merged to local `develop` as `dab89d2`. Both are `PROPOSED DONE` pending maintainer confirmation.
 - A-07 is merged to local `develop` as `aa7f462` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
 - A-08 is merged to local `develop` as `459b013` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
+- A-03 is merged to local `develop`/`origin/develop` as `742e558` and is `PROPOSED DONE` pending maintainer confirmation.
 - Phase 1 (A-01..A-29) is proposed. No A-task may start without explicit maintainer approval. Only one task may be `IN_PROGRESS` at a time.
 - Status values: `PLANNED`, `IN_PROGRESS`, `BLOCKED`, `DONE`, `DEFERRED`.
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-03: One-command quickstart. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/one-command-quickstart`]** — A-01/A-07/A-08 are merged; `renzu up` readiness/next-actions and quickstart docs implemented. Awaiting maintainer confirmation/merge.
+- [ ] **A-10: Failure UX polish. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/failure-ux-polish`]** — actionable errors and stable exit codes implemented; deterministic checks passed. `ci-local` E2E is blocked by root disk exhaustion (`no space left on device` in Tempo), not by an A-10 assertion.
+- [ ] **A-03: One-command quickstart. [APPROVED] [PROPOSED DONE — merged as `742e558`]** — awaiting maintainer status confirmation.
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
@@ -78,11 +80,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-03, A-10 for failure messaging; A-02 or existing e2e scripts as proof baseline. Overlap note: keep as documented flow if A-24 becomes the executable script.
   - Acceptance criteria: clean checkout can follow without reading source; flow produces baseline/fault evidence, compare/diagnose/report artifacts, and cleanup guidance; expected output markers documented.
 
-- [ ] **A-10: Failure UX polish. [PROPOSED] [PLANNED]**
+- [ ] **A-10: Failure UX polish. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/failure-ux-polish`]**
   - Goal: clear errors for missing stack, unhealthy dependency, unreachable OTLP/Tempo/Prometheus/Loki, port conflicts, and invalid config.
-  - Files to touch: `apps/renzu/src/` (command/backend/config error paths), `apps/renzu/src/main.rs`, `apps/renzu/tests/cli.rs`.
-  - Dependencies: A-04 (exit-code/error categories), A-07 (config errors).
+  - Files touched: `apps/renzu/src/lib.rs` (CLI lives here), `apps/renzu/src/loadgen.rs`, `apps/renzu/src/scenarios/runner.rs`, `apps/renzu/tests/cli.rs`, `docs/runbooks/troubleshooting.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`.
+  - Dependencies: A-04 (exit-code/error categories), A-07 (config errors) — merged.
   - Acceptance criteria: key failure paths return actionable messages and stable exit codes; no panics for expected operator errors; tests cover representative failures.
+  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (149 renzu unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). `./scripts/ci-local.sh` reached the incident journey but failed there because Tempo could not start: `failed to create store: mkdir /var/tempo/traces: no space left on device`; `df -h /` showed 45G/46G used. Not merged or pushed; awaiting maintainer confirmation and a disk-capacity rerun of `ci-local`.
 
 - [ ] **A-11: Install/run packaging. [PROPOSED] [PLANNED]**
   - Goal: document supported install paths (`cargo install --path ...` / release binary) and verify the quickstart from a clean machine.

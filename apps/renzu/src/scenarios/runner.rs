@@ -109,7 +109,11 @@ pub async fn run_scenario(
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "failed to build HTTP client: {e}\nfix: check local TLS/HTTP client configuration and retry"
+            )
+        })?;
 
     // Annotate the experiment window in Grafana (best-effort; failures are
     // warnings, never errors). For baseline scenarios this spans the whole
@@ -198,7 +202,12 @@ async fn collector_ready_state(
         .get(target.health_url())
         .send()
         .await
-        .map_err(|e| format!("ready check failed: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "ready check failed: {e}\nfix: confirm the target is running and reachable at {} (try `renzu status` / `renzu doctor`)",
+                target.health_url()
+            )
+        })?;
     if !response.status().is_success() {
         return Err(format!("ready check returned {}", response.status()));
     }
@@ -234,7 +243,12 @@ async fn run_scenario_body(
         .get(&health_url)
         .send()
         .await
-        .map_err(|e| format!("target health check failed: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "target health check failed: {e}\nfix: confirm the target is running and reachable at {} (try `renzu status` / `renzu doctor`)",
+                target.health_url()
+            )
+        })?;
 
     if !response.status().is_success() {
         return Err(format!(
@@ -252,7 +266,12 @@ async fn run_scenario_body(
                 .get(&db_url)
                 .send()
                 .await
-                .map_err(|e| format!("database health check failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "database health check failed: {e}\nfix: confirm the target stack is running and the database endpoint is reachable at {} (try `renzu status` / `renzu doctor`)",
+                        target.fault_url("/db/health")
+                    )
+                })?;
             Ok(())
         }
         FaultType::DownstreamTimeout(_) => {
@@ -262,7 +281,11 @@ async fn run_scenario_body(
                 .get(&order_url)
                 .send()
                 .await
-                .map_err(|e| format!("downstream order request failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "downstream order request failed: {e}\nfix: confirm gateway/orders services are running and reachable (try `renzu status` / `renzu doctor`)"
+                    )
+                })?;
             Ok(())
         }
         FaultType::ControlledError(_) => {
@@ -276,13 +299,22 @@ async fn run_scenario_body(
                 .get(&db_url)
                 .send()
                 .await
-                .map_err(|e| format!("database health check failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "database health check failed: {e}\nfix: confirm the target stack is running and the database endpoint is reachable at {} (try `renzu status` / `renzu doctor`)",
+                        target.fault_url("/db/health")
+                    )
+                })?;
             let order_url = target.fault_url("/order/test");
             let _order_response = client
                 .get(&order_url)
                 .send()
                 .await
-                .map_err(|e| format!("downstream order request failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "downstream order request failed: {e}\nfix: confirm gateway/orders services are running and reachable (try `renzu status` / `renzu doctor`)"
+                    )
+                })?;
             Ok(())
         }
         FaultType::CollectorUnavailable => {
@@ -309,7 +341,12 @@ async fn run_scenario_body(
                 .get(&db_url)
                 .send()
                 .await
-                .map_err(|e| format!("database health check failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "database health check failed: {e}\nfix: confirm the target stack is running and the database endpoint is reachable at {} (try `renzu status` / `renzu doctor`)",
+                        target.fault_url("/db/health")
+                    )
+                })?;
             if response.status().is_success() {
                 return Err(
                     "database connection fault is not active: /db/health is healthy".to_string(),
@@ -467,7 +504,12 @@ async fn post_fault(
         .header(AUTHORIZATION, fault_authorization(config)?)
         .send()
         .await
-        .map_err(|e| format!("failed to enable fault at {path}: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "failed to enable fault at {path}: {e}\nfix: confirm the target is running and the fault endpoint is reachable at {} (try `renzu status` / `renzu doctor`)",
+                target.fault_url(path)
+            )
+        })?;
     if !response.status().is_success() {
         return Err(fault_status_error("enable", path, response.status()));
     }
@@ -486,7 +528,12 @@ async fn delete_fault(
         .header(AUTHORIZATION, fault_authorization(config)?)
         .send()
         .await
-        .map_err(|e| format!("failed to disable fault at {path}: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "failed to disable fault at {path}: {e}\nfix: confirm the target is running so the fault can be cleaned up at {} (try `renzu status` / `renzu doctor`)",
+                target.fault_url(path)
+            )
+        })?;
     if !response.status().is_success() {
         return Err(fault_status_error("disable", path, response.status()));
     }

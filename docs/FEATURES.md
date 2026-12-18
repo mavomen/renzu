@@ -37,7 +37,7 @@ All features begin as `PLANNED`. Update counts and statuses as implementation pr
 
 ### Phase 1 status (`A-*` tasks)
 
-Phase 1 tasks are tracked in `TODO.md`. Five tasks are recorded here:
+Phase 1 tasks are tracked in `TODO.md`. Six tasks are recorded here:
 
 | Task | Status | Scope |
 |---|---|---|
@@ -45,7 +45,8 @@ Phase 1 tasks are tracked in `TODO.md`. Five tasks are recorded here:
 | A-14: `renzu version` / `--version` | `PROPOSED DONE` (merged to `develop` as `dab89d2`; maintainer to confirm `DONE`) | Stable version text/JSON output using the A-04 per-command `--json` pattern and schema constants. Config schema version was deferred to A-07 and is now additive in version output. |
 | A-07: Configuration contract cleanup | `PROPOSED DONE` (merged to `develop` as `aa7f462`; maintainer to confirm `DONE`) | `Config` is the single source of truth for CLI-owned settings; global `--config`, config schema version, validation, redaction, and documented precedence. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0012-config-contract.md`. Telemetry startup remains a documented exception. Deterministic checks passed; final E2E reruns were timing-flaky. |
 | A-08: `renzu doctor` preflight | `PROPOSED DONE` (merged to `develop` as `459b013`; maintainer to confirm `DONE`) | Local prerequisite checks for config, Docker, Compose, required ports, and reports dir with text and `--json` output, actionable fixes, and its own v1 output schema. Contract: `docs/cli-report-contract.md`; runbook: `docs/runbooks/troubleshooting.md`. Docker/Compose versions, port-owner detail, missing-key enumeration, and deeper writability checks remain in A-15. Deterministic checks passed; `ci-local` passed on a clean rerun after one timing-flaky incident-journey run. |
-| A-03: One-command quickstart | `PROPOSED DONE` (branch `feat/one-command-quickstart`; maintainer to confirm `DONE`) | `renzu up` creates `.env` when missing, waits for bounded readiness, and prints next actions/URLs on success; failures include actionable fixes. Quickstart docs make `renzu doctor` + `renzu up` the primary path. `ci-local` passed end-to-end. |
+| A-03: One-command quickstart | `PROPOSED DONE` (merged to `develop`/`origin/develop` as `742e558`; maintainer to confirm `DONE`) | `renzu up` creates `.env` when missing, waits for bounded readiness, and prints next actions/URLs on success; failures include actionable fixes. Quickstart docs make `renzu doctor` + `renzu up` the primary path. `ci-local` passed end-to-end. |
+| A-10: Failure UX polish | `PROPOSED DONE` (branch `feat/failure-ux-polish`; maintainer to confirm `DONE`) | Stable error categories and actionable `fix:` hints for Docker/Compose daemon and permission failures, port conflicts, unreachable local health/fault/load-test endpoints, invalid usage, and invalid config; exit codes are unchanged. Contract: `docs/cli-report-contract.md`; runbook: `docs/runbooks/troubleshooting.md`. Deterministic checks passed; `ci-local` E2E is blocked by root disk exhaustion in Tempo rather than an A-10 assertion. |
 
 ### Milestone-to-feature mapping
 
