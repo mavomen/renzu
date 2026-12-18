@@ -5,17 +5,25 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 ## Current reality (2026-12-18)
 
 - P0-01 through P0-09 are complete on `develop` (squashed `553c962`, merge `8e44e2a`); `v0.0.0` tag exists on `origin` (`c8d29d3`). Do not create/publish releases or bump versions without explicit maintainer approval.
-- A-04 is merged to local `develop` as `fbffdf4`; A-14 is merged to local `develop` as `dab89d2`. Both are `PROPOSED DONE` pending maintainer confirmation.
-- A-07 is merged to local `develop` as `aa7f462` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
-- A-08 is merged to local `develop` as `459b013` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
-- A-03 is merged to local `develop`/`origin/develop` as `742e558` and is `PROPOSED DONE` pending maintainer confirmation.
+- A-04 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop` as `fbffdf4`.
+- A-14 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop` as `dab89d2`.
+- A-07 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop`/`origin/develop` as `aa7f462`.
+- A-08 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop`/`origin/develop` as `459b013`.
+- A-03 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop`/`origin/develop` as `742e558`.
+- A-10 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop`/`origin/develop` as `8c685ac`; full `ci-local` passed after disk cleanup and the E2E trace-search fix.
+- A-09 is `DONE` (maintainer confirmed 2026-12-18), squashed into `develop`; full `ci-local` passed after the E2E trace-search fix.
 - Phase 1 (A-01..A-29) is proposed. No A-task may start without explicit maintainer approval. Only one task may be `IN_PROGRESS` at a time.
 - Status values: `PLANNED`, `IN_PROGRESS`, `BLOCKED`, `DONE`, `DEFERRED`.
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-10: Failure UX polish. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/failure-ux-polish`]** — actionable errors and stable exit codes implemented; deterministic checks passed. `ci-local` E2E is blocked by root disk exhaustion (`no space left on device` in Tempo), not by an A-10 assertion.
-- [ ] **A-03: One-command quickstart. [APPROVED] [PROPOSED DONE — merged as `742e558`]** — awaiting maintainer status confirmation.
+- [ ] **A-02: Add `renzu verify` proof command. [PROPOSED] [AWAITING APPROVAL]** — recommended next task after A-09. Needs a scope decision: it can reuse the A-09 documented flow and A-04 per-command `--json` rather than waiting for global `--output` (A-19).
+
+## Maintainer-confirmed DONE
+
+- [x] **A-09: One known-good demo path. [DONE]** — squashed into `develop`; full `ci-local` passed after the E2E trace-search fix.
+- [x] **A-10: Failure UX polish. [DONE — merged as `8c685ac`]** — full `ci-local` passed after disk cleanup and the E2E trace-search fix.
+- [x] **A-03: One-command quickstart. [DONE — merged as `742e558`]**
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
@@ -34,19 +42,19 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-04 (exit/output contract) and A-19 (machine-readable output) recommended; can land after contract is defined.
   - Acceptance criteria: `renzu verify` replaces "run these 4 scripts" as the happy path; covers the four proofs; actionable failure messages; stable exit codes; unit/integration tests for success/failure paths; docs updated.
 
-- [ ] **A-03: One-command quickstart. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/one-command-quickstart`]**
+- [x] **A-03: One-command quickstart. [APPROVED] [DONE — confirmed 2026-12-18; merged to `develop`/`origin/develop` as `742e558`]**
   - Goal: make `renzu up` (or equivalent documented flow) bring up the stack, wait for readiness, and print next actions/URLs; works with documented dependencies only.
   - Files touched: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/quickstart.md` (new), `docs/runbooks/troubleshooting.md`, `docs/FEATURES.md`, `TODO.md`.
   - Dependencies: A-01 (supported-environment wording), A-07 (config contract), A-08 (preflight diagnostics) — all merged.
   - Acceptance criteria: clean-machine quickstart documented and smoke-tested; readiness wait is bounded/actionable; output includes next actions/URLs; no hidden local assumptions.
-  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (146 unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). `./scripts/ci-local.sh` passed end-to-end (`==> all checks passed`), including incident journey. Not merged or pushed; awaiting maintainer confirmation.
+  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (146 unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). `./scripts/ci-local.sh` passed end-to-end (`==> all checks passed`), including incident journey. Merged `--no-ff` to `develop` and pushed to `origin/develop` as `742e558`; maintainer confirmed `DONE` 2026-12-18.
 
-- [ ] **A-04: Stabilize CLI/report contract. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `fbffdf4`]**
+- [x] **A-04: Stabilize CLI/report contract. [APPROVED] [DONE — confirmed 2026-12-18; merged to local `develop` as `fbffdf4`]**
   - Goal: versioned report schema, documented exit codes, stable JSON/text output for `report`/`compare`/`diagnose`. `verify`, `doctor`, and global `--output json|text` remain out of scope (A-02/A-08/A-19).
   - Files touched: `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/lib.rs`, `apps/renzu/src/telemetry.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/decisions/0011-cli-report-contract.md`, `docs/FEATURES.md`. The CLI lives in `lib.rs`; there is no `cli.rs`.
   - Dependencies: A-01 recommended (compatibility expectations).
   - Acceptance criteria: schema version field and compatibility rules documented; exit codes documented; JSON/text output stable and tested (including failure/unknown-run paths); existing report readers updated or explicitly versioned.
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (all unit, CLI integration, and E2E-crate tests; 0 failed); `./scripts/ci-local.sh` passed including Collector validation and all E2E scripts. Squashed to `4801469` and merged `--no-ff` to local `develop` as `fbffdf4`; not pushed.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (all unit, CLI integration, and E2E-crate tests; 0 failed); `./scripts/ci-local.sh` passed including Collector validation and all E2E scripts. Squashed to `4801469` and merged `--no-ff` to local `develop` as `fbffdf4`; not pushed. Maintainer confirmed `DONE` 2026-12-18.
 
 - [ ] **A-05: Release artifacts (maintainer-approved). [PROPOSED] [PLANNED]**
   - Goal: reproducible CLI binaries plus checksums; container image publish workflow; release notes/checklist. No version bump/tag beyond explicit approval.
@@ -60,32 +68,33 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-01, A-03, A-09/A-24 (known-good demo path) for accuracy.
   - Acceptance criteria: docs cover the real user path end-to-end; commands match actual CLI; "is / is not" and limitations are explicit; no planned behavior presented as working.
 
-- [ ] **A-07: Configuration contract cleanup. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `aa7f462`]**
+- [x] **A-07: Configuration contract cleanup. [APPROVED] [DONE — confirmed 2026-12-18; merged to `develop`/`origin/develop` as `aa7f462`]**
   - Goal: make `renzu config` the single documented source of truth; validate inputs; keep secrets redacted; document precedence.
   - Files touched: `apps/renzu/src/config.rs`, `apps/renzu/src/lib.rs`, `apps/renzu/src/report.rs`, `apps/renzu/src/compare.rs`, `apps/renzu/src/diagnose.rs`, `apps/renzu/src/sli.rs`, `apps/renzu/src/slo.rs`, `apps/renzu/src/profile.rs`, `apps/renzu/src/grafana.rs`, `apps/renzu/src/loadgen.rs`, `apps/renzu/src/overhead.rs`, `apps/renzu/src/scenarios/runner.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `.env.example`, `docs/cli-report-contract.md`, `docs/decisions/0012-config-contract.md`, `docs/FEATURES.md`. The CLI lives in `lib.rs`; there is no `cli.rs`.
   - Dependencies: A-01 recommended (supported env/workflow); A-14 supplies the version output extended with config schema version.
   - Acceptance criteria: `Config` is the single source of truth for CLI-owned settings; precedence is command flag (where supported) > `RENZU_*` > config file > defaults; `--config` and lifecycle `--target` participate in resolution before the target overlay is loaded; invalid config fails with actionable errors before handlers; secrets are redacted; telemetry startup remains a documented exception; `version` ignores config loading.
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (141 unit tests, 42 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). An earlier full `./scripts/ci-local.sh` run passed, including Collector validation and all four E2E scripts. After the final lifecycle `--target` change, two full reruns passed the deterministic checks and early E2E scripts but failed on timing-sensitive incident-journey assertions (p95 delta threshold once, faulted trace topology twice). Config schema version is 1. Merged `--no-ff` to `develop` as `aa7f462` and pushed to `origin/develop`; awaiting maintainer confirmation of `DONE`.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (141 unit tests, 42 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). An earlier full `./scripts/ci-local.sh` run passed, including Collector validation and all four E2E scripts. After the final lifecycle `--target` change, two full reruns passed the deterministic checks and early E2E scripts but failed on timing-sensitive incident-journey assertions (p95 delta threshold once, faulted trace topology twice). Config schema version is 1. Merged `--no-ff` to `develop` as `aa7f462` and pushed to `origin/develop`; maintainer confirmed `DONE` 2026-12-18.
 
-- [ ] **A-08: `renzu doctor` preflight. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `459b013`]**
+- [x] **A-08: `renzu doctor` preflight. [APPROVED] [DONE — confirmed 2026-12-18; merged to `develop`/`origin/develop` as `459b013`]**
   - Goal: check Docker/Compose availability, required ports, config validity, and writable reports dir; print actionable fixes in text or JSON.
   - Files to touch: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/src/doctor.rs` (new module), `apps/renzu/src/config.rs` (actionable error hints), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/troubleshooting.md` (new), `docs/cli-report-contract.md`, `docs/FEATURES.md`.
   - Dependencies: A-07 (config validation/source of truth) — merged to `develop` as `aa7f462`.
   - Acceptance criteria: command exits 0 when all checks pass, 1 when a prerequisite fails, 2 for config/usage errors; each check names the problem and a concrete fix; `doctor --json` uses its own v1 schema envelope; invalid config produces a doctor-specific stderr diagnostic and no stdout result; no secret values printed. A-15 retains version/port-owner/missing-key/deeper-writability detail.
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (146 unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). Manual `doctor` text and `doctor --json` output inspected on a local machine with Docker available. First `./scripts/ci-local.sh` run passed deterministic checks and E2E through metrics/report, then failed the timing-sensitive faulted-workload trace-topology assertion in incident-journey E2E; a clean rerun passed all checks including incident journey. Not merged or pushed; awaiting maintainer squash/merge and status confirmation.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (146 unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). Manual `doctor` text and `doctor --json` output inspected on a local machine with Docker available. First `./scripts/ci-local.sh` run passed deterministic checks and E2E through metrics/report, then failed the timing-sensitive faulted-workload trace-topology assertion in incident-journey E2E; a clean rerun passed all checks including incident journey. Merged `--no-ff` to `develop` as `459b013` and pushed to `origin/develop`; maintainer confirmed `DONE` 2026-12-18.
 
-- [ ] **A-09: One known-good demo path. [PROPOSED] [PLANNED]**
+- [x] **A-09: One known-good demo path. [APPROVED] [DONE — confirmed 2026-12-18; squashed into `develop`]**
   - Goal: a single documented command flow that produces a deterministic "incident -> evidence -> report" walkthrough (baseline + fault + compare/diagnose/report).
-  - Files to touch: `README.md`, `docs/runbooks/investigate-incident.md` (or equivalent), `apps/renzu/tests/cli.rs` or script references as applicable.
-  - Dependencies: A-03, A-10 for failure messaging; A-02 or existing e2e scripts as proof baseline. Overlap note: keep as documented flow if A-24 becomes the executable script.
+  - Files touched: `README.md`, `docs/runbooks/quickstart.md`, `docs/runbooks/investigate-incident.md` (new), `docs/FEATURES.md`, `TODO.md`; script references only, no executable demo script.
+  - Dependencies: A-03, A-10 for failure messaging — merged; existing `scripts/e2e-incident-journey.sh` is the proof baseline. Overlap note: kept as documented flow; A-24 owns the executable script.
   - Acceptance criteria: clean checkout can follow without reading source; flow produces baseline/fault evidence, compare/diagnose/report artifacts, and cleanup guidance; expected output markers documented.
+  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (23 gateway, 27 gateway integration, 12 orders, 3 orders integration, 149 renzu unit, 46 CLI integration, 1 E2E-crate test; 0 failed). Markdown links and command markers were cross-checked against CLI help, `scripts/e2e-incident-journey.sh`, and source renderers. After disk cleanup and the E2E trace-search fix, `./scripts/ci-local.sh` passed end-to-end (`==> all checks passed`), including the incident journey (p95 delta 199.2 ms and gateway/orders topology). Maintainer confirmed `DONE` 2026-12-18.
 
-- [ ] **A-10: Failure UX polish. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/failure-ux-polish`]**
+- [x] **A-10: Failure UX polish. [APPROVED] [DONE — confirmed 2026-12-18; merged to `develop`/`origin/develop` as `8c685ac`]**
   - Goal: clear errors for missing stack, unhealthy dependency, unreachable OTLP/Tempo/Prometheus/Loki, port conflicts, and invalid config.
   - Files touched: `apps/renzu/src/lib.rs` (CLI lives here), `apps/renzu/src/loadgen.rs`, `apps/renzu/src/scenarios/runner.rs`, `apps/renzu/tests/cli.rs`, `docs/runbooks/troubleshooting.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`.
   - Dependencies: A-04 (exit-code/error categories), A-07 (config errors) — merged.
   - Acceptance criteria: key failure paths return actionable messages and stable exit codes; no panics for expected operator errors; tests cover representative failures.
-  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (149 renzu unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). `./scripts/ci-local.sh` reached the incident journey but failed there because Tempo could not start: `failed to create store: mkdir /var/tempo/traces: no space left on device`; `df -h /` showed 45G/46G used. Not merged or pushed; awaiting maintainer confirmation and a disk-capacity rerun of `ci-local`.
+  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (149 renzu unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). An earlier `./scripts/ci-local.sh` reached the incident journey but failed there because Tempo could not start: `failed to create store: mkdir /var/tempo/traces: no space left on device`; `df -h /` showed 45G/46G used. After disk cleanup and the E2E trace-search fix, a full `./scripts/ci-local.sh` rerun passed end-to-end (`==> all checks passed`). Merged `--no-ff` to `develop` and pushed to `origin/develop` as `8c685ac`; maintainer confirmed `DONE` 2026-12-18.
 
 - [ ] **A-11: Install/run packaging. [PROPOSED] [PLANNED]**
   - Goal: document supported install paths (`cargo install --path ...` / release binary) and verify the quickstart from a clean machine.
@@ -105,12 +114,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-05.
   - Acceptance criteria: a maintainer can cut the next approved release without ad-hoc steps; checklist includes verification/rollback; no release/tag bump performed.
 
-- [ ] **A-14: `renzu version` / `--version`. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `dab89d2`]**
+- [x] **A-14: `renzu version` / `--version`. [APPROVED] [DONE — confirmed 2026-12-18; merged to local `develop` as `dab89d2`]**
   - Goal: print CLI version, build metadata (when available), and report/config schema version. A-14 shipped without a config schema version because none existed yet; A-07 adds `config_schema_version` additively.
   - Files touched: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`. No `build.rs`; compile-time `RENZU_BUILD_METADATA` uses `option_env!`.
   - Dependencies: A-04 (schema version names/values) — merged to `develop`.
   - Acceptance criteria: stable text/JSON output; tested; no panic when build metadata absent. Used the A-04 per-command `--json` pattern; no global `--output` (A-19).
-  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Squashed to `56e3f9b` and merged `--no-ff` to local `develop` as `dab89d2`; not pushed.
+  - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Squashed to `56e3f9b` and merged `--no-ff` to local `develop` as `dab89d2`; not pushed. Maintainer confirmed `DONE` 2026-12-18.
 
 - [ ] **A-15: `renzu doctor` prerequisite detail. [PROPOSED] [PLANNED]**
   - Goal: extend A-08 with Docker/Compose versions, port collisions, missing `.env`/config keys, and writable `reports/` checks.
