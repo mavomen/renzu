@@ -345,12 +345,12 @@ impl Orchestrator for ComposeOrchestrator {
     fn up(&self) -> Result<ExitCode, CliError> {
         // Generate a git-ignored `.env` with random local credentials on first
         // `up` so compose injects secrets instead of baked-in defaults.
-        ensure_env_file()?;
+        let env_created = ensure_env_file()?;
         let output = run_docker_compose(&self.files, &["up", "-d"])?;
         if !output.status.success() {
             return Err(CliError::Orchestration(format!(
-                "docker compose up -d failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "docker compose up -d failed: {}\nfix: run `renzu doctor`, confirm Docker is running, and check the compose file path",
+                String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
         let deadline = Instant::now() + UP_TIMEOUT;
@@ -358,12 +358,19 @@ impl Orchestrator for ComposeOrchestrator {
             let ps = run_docker_compose(&self.files, &["ps"])?;
             let services = parse_compose_ps(&String::from_utf8_lossy(&ps.stdout));
             if all_ready(&services) {
+                print!("{}", render_up_success(&self.files, env_created));
                 return Ok(ExitCode::from(0));
             }
             if Instant::now() >= deadline {
+                let not_ready_list = not_ready(&services);
                 return Err(CliError::Orchestration(format!(
-                    "environment did not become healthy in time; not ready: {}",
-                    not_ready(&services)
+                    "environment did not become healthy within {}s; not ready: {}\nfix: run `renzu doctor`, then inspect logs with `docker compose <files> logs <service>`; see docs/runbooks/troubleshooting.md",
+                    UP_TIMEOUT.as_secs(),
+                    if not_ready_list.is_empty() {
+                        "no services reported ready".to_string()
+                    } else {
+                        not_ready_list
+                    }
                 )));
             }
             sleep(UP_POLL_INTERVAL);
@@ -395,11 +402,12 @@ impl Orchestrator for ComposeOrchestrator {
     fn down(&self) -> Result<ExitCode, CliError> {
         let output = run_docker_compose(&self.files, &["down"])?;
         if output.status.success() {
+            println!("environment stopped");
             Ok(ExitCode::from(0))
         } else {
             Err(CliError::Orchestration(format!(
-                "docker compose down failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "docker compose down failed: {}\nfix: run `docker compose <files> ps` and inspect logs; see docs/runbooks/troubleshooting.md",
+                String::from_utf8_lossy(&output.stderr).trim()
             )))
         }
     }
@@ -794,6 +802,37 @@ fn resolve_compose_files(override_: Option<&Path>) -> Vec<PathBuf> {
     }
 }
 
+/// Render the success message printed by `renzu up`.
+///
+/// The text is deterministic and contains no secrets. It is documented in the
+/// quickstart and treated as stable user-facing output.
+fn render_up_success(files: &[PathBuf], env_created: bool) -> String {
+    let mut out = String::new();
+    out.push_str("environment ready (target: local)\n");
+    out.push_str("compose files:");
+    for file in files {
+        out.push(' ');
+        out.push_str(&file.display().to_string());
+    }
+    out.push('\n');
+    if env_created {
+        out.push_str("env file: .env created (local-only, git-ignored)\n");
+    } else {
+        out.push_str("env file: using existing .env\n");
+    }
+    out.push_str("\nNext actions:\n");
+    out.push_str("  Grafana:  http://127.0.0.1:3000 (credentials from .env)\n");
+    out.push_str("  Gateway:  http://127.0.0.1:8080/health\n");
+    out.push_str("  Order:    http://127.0.0.1:8080/order/demo-1\n");
+    out.push_str("  Status:   renzu status\n");
+    out.push_str("  Scenario: renzu scenario list\n");
+    out.push_str("  Load:     renzu load-test --scenario baseline --duration 10 --rate 20\n");
+    out.push_str("  Diagnose: renzu diagnose <run-id>\n");
+    out.push_str("  Down:     renzu down\n");
+    out.push_str("\nTroubleshooting: renzu doctor\n");
+    out
+}
+
 /// Invoke `docker compose -f <file>... <args...>`.
 fn run_docker_compose(files: &[PathBuf], args: &[&str]) -> Result<std::process::Output, CliError> {
     let mut command = std::process::Command::new("docker");
@@ -804,10 +843,10 @@ fn run_docker_compose(files: &[PathBuf], args: &[&str]) -> Result<std::process::
     match command.args(args).output() {
         Ok(output) => Ok(output),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(CliError::Orchestration(
-            "docker compose not found: install Docker and Docker Compose".to_string(),
+            "docker compose not found\nfix: install Docker Engine with Compose V2, then run `renzu doctor`".to_string(),
         )),
         Err(err) => Err(CliError::Orchestration(format!(
-            "failed to invoke docker compose: {err}"
+            "failed to invoke docker compose: {err}\nfix: confirm Docker is installed and runnable, then run `renzu doctor`"
         ))),
     }
 }
@@ -817,12 +856,14 @@ fn run_docker_compose(files: &[PathBuf], args: &[&str]) -> Result<std::process::
 /// Idempotent: an existing `.env` is never overwritten. Credentials are
 /// generated with the `rand` workspace dependency, so no new crate is
 /// required. The file is created with mode 0600 because it contains secrets.
-fn ensure_env_file() -> Result<(), CliError> {
+///
+/// Returns `true` when a new `.env` was created, `false` when one already existed.
+fn ensure_env_file() -> Result<bool, CliError> {
     let cwd = std::env::current_dir()
         .map_err(|e| CliError::Orchestration(format!("current directory: {e}")))?;
     let env_file = cwd.join(ENV_FILE_NAME);
     if env_file.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let mut rng = rand::thread_rng();
     let contents = format!(
@@ -872,7 +913,7 @@ RENZU_LOG_LEVEL=info
         .map_err(|e| CliError::Orchestration(format!("create {ENV_FILE_NAME}: {e}")))?;
     std::io::Write::write_all(&mut file, contents.as_bytes())
         .map_err(|e| CliError::Orchestration(format!("write {ENV_FILE_NAME}: {e}")))?;
-    Ok(())
+    Ok(true)
 }
 
 /// Fill `len` characters with random alphanumeric values using `rng`.
@@ -1438,13 +1479,34 @@ mod tests {
     static NEXT_ENV_TEST_DIR: AtomicUsize = AtomicUsize::new(0);
 
     #[test]
+    fn render_up_success_mentions_next_actions_and_env_state() {
+        let files = vec![
+            PathBuf::from("compose.yaml"),
+            PathBuf::from("compose.local.yaml"),
+        ];
+        let created = render_up_success(&files, true);
+        assert!(created.contains("environment ready (target: local)"));
+        assert!(created.contains("compose files: compose.yaml compose.local.yaml"));
+        assert!(created.contains("env file: .env created (local-only, git-ignored)"));
+        assert!(created.contains("http://127.0.0.1:3000"));
+        assert!(created.contains("http://127.0.0.1:8080/health"));
+        assert!(created.contains("renzu doctor"));
+        assert!(created.contains("renzu down"));
+        assert!(!created.contains("GF_SECURITY_ADMIN_PASSWORD"));
+        let existing = render_up_success(&files, false);
+        assert!(existing.contains("env file: using existing .env"));
+        assert!(!existing.contains("created (local-only"));
+    }
+
+    #[test]
     fn ensure_env_file_creates_env_when_absent() {
         let _guard = ENV_FILE_LOCK.lock().unwrap();
         let dir = unique_temp_dir();
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
         assert!(!dir.join(ENV_FILE_NAME).exists());
-        ensure_env_file().expect("env generation should succeed");
+        let created = ensure_env_file().expect("env generation should succeed");
+        assert!(created);
         let env_file = dir.join(ENV_FILE_NAME);
         assert!(env_file.exists());
         let contents = fs::read_to_string(&env_file).expect("read .env");
@@ -1470,7 +1532,8 @@ mod tests {
         let prev = std::env::current_dir().unwrap();
         let _ = std::env::set_current_dir(&dir);
         fs::write(dir.join(ENV_FILE_NAME), "sentinel-content\n").expect("write sentinel");
-        ensure_env_file().expect("idempotent call should succeed");
+        let created = ensure_env_file().expect("idempotent call should succeed");
+        assert!(!created);
         let contents = fs::read_to_string(dir.join(ENV_FILE_NAME)).expect("read .env");
         assert_eq!(
             contents, "sentinel-content\n",

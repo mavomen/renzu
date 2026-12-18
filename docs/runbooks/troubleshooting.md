@@ -45,6 +45,20 @@ Doctor never prints `fault_api_token` or `grafana_password`. It does not create
 the reports directory; when the directory is missing it probes the nearest
 existing ancestor and reports that the directory will be created on first use.
 
+## `renzu up` did not become ready
+
+`renzu up` waits for a bounded readiness window and exits 1 when services are
+not ready. The error names the services that were not ready and includes a fix.
+
+Next steps:
+
+1. Run `renzu doctor`.
+2. Inspect logs: `docker compose -f compose.yaml -f compose.local.yaml logs <service>`.
+3. Confirm `.env` exists (or let `renzu up` create it) and that you are using
+   the local overlay for Grafana credentials.
+4. If a port is in use, stop the conflicting process or pass an untracked
+   Compose override with `--compose-file`.
+
 ## Not yet covered
 
 Docker/Compose version reporting, identifying the process that owns a

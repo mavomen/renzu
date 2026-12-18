@@ -50,36 +50,45 @@ cargo test --workspace
 # 2. Check local prerequisites (Docker, ports, config, reports dir).
 cargo run -p renzu -- doctor
 
-# 3. Opt into local-only credentials and PostgreSQL host publication.
-cp .env.example .env
-COMPOSE_FILES=(-f compose.yaml -f compose.local.yaml)
+# 3. Start the local stack. `renzu up` creates a git-ignored `.env` with
+#    random local credentials on first run and waits for readiness.
+cargo run -p renzu -- up
 
-# 4. Start the stack.
-docker compose "${COMPOSE_FILES[@]}" up -d
-
-# 5. Generate traffic.
+# 4. Generate traffic.
 curl -fsS http://127.0.0.1:8080/health
 curl -fsS http://127.0.0.1:8080/order/demo-1
 
-# 6. Inspect telemetry in Grafana at http://127.0.0.1:3000.
-#    Login comes from .env; the example values are local-only admin / admin.
+# 5. Inspect telemetry in Grafana at http://127.0.0.1:3000.
+#    Login credentials are in the local `.env` created by `renzu up`.
 #    Explore -> Tempo for traces, Loki for logs, Prometheus for metrics.
 
-# 7. Tear down. Add -v to remove named volumes.
-docker compose "${COMPOSE_FILES[@]}" down
+# 6. Tear down. Add `-v` manually with docker compose to remove named volumes.
+cargo run -p renzu -- down
 ```
 
-The base `compose.yaml` publishes no PostgreSQL host port and requires Grafana
-credentials from the environment. `.env.example` and `compose.local.yaml` are
-the explicit local opt-in path. `.env` is ignored by Git.
+`renzu up` uses `compose.yaml` plus `compose.local.yaml` when the local overlay
+is present. It creates `.env` only when missing (mode 0600, random local-only
+credentials) and never overwrites an existing file. The base `compose.yaml`
+publishes no PostgreSQL host port and requires Grafana credentials from the
+environment; `.env.example` is the reference template. `.env` is ignored by Git.
+
+Manual fallback (same stack, explicit Compose files):
+
+```bash
+cp .env.example .env
+docker compose -f compose.yaml -f compose.local.yaml up -d
+# ... use the stack ...
+docker compose -f compose.yaml -f compose.local.yaml down
+```
 
 If host port `5432` is already in use, create an untracked Compose override that
 maps a different host port (for example `15432:5432`) and pass it after the
 local overlay to both `up` and `down`:
 `docker compose -f compose.yaml -f compose.local.yaml -f <override-file> up -d`.
-The proof scripts accept the same extra file via
-`RENZU_COMPOSE_OVERRIDE=<override-file> ./scripts/ci-local.sh`. Inter-service
-DNS is unaffected.
+You can pass the same override to the CLI with `renzu up --compose-file <file>`
+or `renzu down --compose-file <file>`. The proof scripts accept the same extra
+file via `RENZU_COMPOSE_OVERRIDE=<override-file> ./scripts/ci-local.sh`.
+Inter-service DNS is unaffected.
 
 ### Run the proof scripts
 

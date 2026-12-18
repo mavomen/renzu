@@ -919,6 +919,20 @@ fn up_status_down_lifecycle() {
         "renzu up failed: {}",
         String::from_utf8_lossy(&up.stderr)
     );
+    let up_out = String::from_utf8_lossy(&up.stdout);
+    for marker in [
+        "environment ready (target: local)",
+        "Grafana:  http://127.0.0.1:3000",
+        "Gateway:  http://127.0.0.1:8080/health",
+        "Status:   renzu status",
+        "Down:     renzu down",
+        "Troubleshooting: renzu doctor",
+    ] {
+        assert!(
+            up_out.contains(marker),
+            "up output missing marker {marker:?}: {up_out}"
+        );
+    }
     let status = renzu()
         .arg("status")
         .output()
@@ -958,6 +972,15 @@ fn up_with_missing_compose_file_exits_one() {
         .output()
         .expect("failed to execute renzu binary");
     assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("docker compose up -d failed"),
+        "stderr missing compose failure: {stderr}"
+    );
+    assert!(
+        stderr.contains("renzu doctor") || stderr.contains("fix:"),
+        "stderr missing actionable fix: {stderr}"
+    );
 }
 
 #[test]
