@@ -84,6 +84,28 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+impl ConfigError {
+    /// Concrete remediation text for this error.
+    ///
+    /// Used by the startup error path for every command and by `renzu doctor`
+    /// when it reports a failed config check. Keeping the mapping here avoids
+    /// two sources of truth for config fixes.
+    pub fn fix_hint(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => {
+                "pass --config <path>, set RENZU_CONFIG_FILE, or create renzu.json in the working directory"
+            }
+            Self::Io(_, _) => "check that the named config file exists and is readable",
+            Self::Malformed(_, _) => {
+                "correct the JSON syntax or remove unknown fields in the named config file"
+            }
+            Self::Invalid(_) => {
+                "correct the named field in the config file or its RENZU_* environment variable (see README)"
+            }
+        }
+    }
+}
+
 impl Config {
     /// Load, resolve, and validate configuration.
     ///

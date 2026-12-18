@@ -37,13 +37,14 @@ All features begin as `PLANNED`. Update counts and statuses as implementation pr
 
 ### Phase 1 status (`A-*` tasks)
 
-Phase 1 tasks are tracked in `TODO.md`. Three tasks are recorded here:
+Phase 1 tasks are tracked in `TODO.md`. Four tasks are recorded here:
 
 | Task | Status | Scope |
 |---|---|---|
 | A-04: Stabilize CLI/report contract | `PROPOSED DONE` (merged to `develop` as `fbffdf4`; maintainer to confirm `DONE`) | Report schema v1, stable exit codes, and text/JSON output for `report`, `compare`, `diagnose`. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0011-cli-report-contract.md`. `verify`, `doctor`, and global `--output` are out of scope. |
 | A-14: `renzu version` / `--version` | `PROPOSED DONE` (merged to `develop` as `dab89d2`; maintainer to confirm `DONE`) | Stable version text/JSON output using the A-04 per-command `--json` pattern and schema constants. Config schema version was deferred to A-07 and is now additive in version output. |
-| A-07: Configuration contract cleanup | `PROPOSED DONE` (branch `feat/config-contract-cleanup`; maintainer to confirm `DONE`) | `Config` is the single source of truth for CLI-owned settings; global `--config`, config schema version, validation, redaction, and documented precedence. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0012-config-contract.md`. Telemetry startup remains a documented exception. Deterministic checks passed; final E2E reruns were timing-flaky. |
+| A-07: Configuration contract cleanup | `PROPOSED DONE` (merged to `develop` as `aa7f462`; maintainer to confirm `DONE`) | `Config` is the single source of truth for CLI-owned settings; global `--config`, config schema version, validation, redaction, and documented precedence. Contract: `docs/cli-report-contract.md`; ADR: `docs/decisions/0012-config-contract.md`. Telemetry startup remains a documented exception. Deterministic checks passed; final E2E reruns were timing-flaky. |
+| A-08: `renzu doctor` preflight | `PROPOSED DONE` (branch `feat/doctor-preflight`; maintainer to confirm `DONE`) | Local prerequisite checks for config, Docker, Compose, required ports, and reports dir with text and `--json` output, actionable fixes, and its own v1 output schema. Contract: `docs/cli-report-contract.md`; runbook: `docs/runbooks/troubleshooting.md`. Docker/Compose versions, port-owner detail, missing-key enumeration, and deeper writability checks remain in A-15. Deterministic checks passed; `ci-local` passed on a clean rerun after one timing-flaky incident-journey run. |
 
 ### Milestone-to-feature mapping
 
