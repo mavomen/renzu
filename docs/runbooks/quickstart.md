@@ -67,6 +67,9 @@ cargo run -p renzu -- compare <baseline-run-id> <db-latency-run-id>
 cargo run -p renzu -- diagnose <db-latency-run-id>
 ```
 
+See [investigate-incident.md](investigate-incident.md) for the full
+marker-by-marker walkthrough, including fault-token setup and cleanup checks.
+
 ## 5. Tear down
 
 ```bash

@@ -120,6 +120,10 @@ E2E scripts (including incident journey).
 
 ### Investigate a latency incident
 
+For a copy-pasteable walkthrough with expected markers, telemetry checks, and
+cleanup guidance, see
+[docs/runbooks/investigate-incident.md](docs/runbooks/investigate-incident.md).
+
 Run the baseline and faulted workloads against `/ready`, the endpoint where the
 database-latency fault is injected. The default load-test target (`/health`)
 does not inject latency, so the `--url` flag is required:

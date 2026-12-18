@@ -307,10 +307,13 @@ sys.exit(0)
 topology_ok=false
 deadline=$(( $(date +%s) + 60 ))
 while [[ $(date +%s) -lt $deadline && "$topology_ok" != "true" ]]; do
+    # Filter on the unique probe route so unrelated traces from earlier E2E
+    # lanes cannot push this trace out of the search result window.
     search_json=$(curl -sS --max-time 10 -G "${TEMPO_URL}/api/search" \
         --data-urlencode "start=${faulted_start}" \
         --data-urlencode "end=$(( probe_end + 10 ))" \
-        --data-urlencode 'limit=50' 2>/dev/null) || search_json=""
+        --data-urlencode 'limit=50' \
+        --data-urlencode "tags=route=/order/${ORDER_PROBE_ID}" 2>/dev/null) || search_json=""
 
     candidate_ids=$(python3 - "$search_json" "$(( faulted_start * 1000000000 ))" <<'PY'
 import json
