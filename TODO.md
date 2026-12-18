@@ -7,13 +7,13 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 - P0-01 through P0-09 are complete on `develop` (squashed `553c962`, merge `8e44e2a`); `v0.0.0` tag exists on `origin` (`c8d29d3`). Do not create/publish releases or bump versions without explicit maintainer approval.
 - A-04 is merged to local `develop` as `fbffdf4`; A-14 is merged to local `develop` as `dab89d2`. Both are `PROPOSED DONE` pending maintainer confirmation.
 - A-07 is merged to local `develop` as `aa7f462` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
-- A-08 is implemented as `5b39336` on `feat/doctor-preflight` with verification evidence below and is `PROPOSED DONE` pending maintainer confirmation. Not merged or pushed.
+- A-08 is merged to local `develop` as `459b013` (also on `origin/develop`) and is `PROPOSED DONE` pending maintainer confirmation.
 - Phase 1 (A-01..A-29) is proposed. No A-task may start without explicit maintainer approval. Only one task may be `IN_PROGRESS` at a time.
 - Status values: `PLANNED`, `IN_PROGRESS`, `BLOCKED`, `DONE`, `DEFERRED`.
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-03: One-command quickstart. [PROPOSED] [PLANNED]** — recommended next single task after A-08 is merged: A-01, A-07, and A-08 are now available, so the documented `renzu up` readiness flow can be tightened. Await explicit maintainer approval.
+- [ ] **A-03: One-command quickstart. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/one-command-quickstart`]** — A-01/A-07/A-08 are merged; `renzu up` readiness/next-actions and quickstart docs implemented. Awaiting maintainer confirmation/merge.
 
 ## Phase 1: v0.1 portable observability lab kit (proposed)
 
@@ -32,11 +32,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-04 (exit/output contract) and A-19 (machine-readable output) recommended; can land after contract is defined.
   - Acceptance criteria: `renzu verify` replaces "run these 4 scripts" as the happy path; covers the four proofs; actionable failure messages; stable exit codes; unit/integration tests for success/failure paths; docs updated.
 
-- [ ] **A-03: One-command quickstart. [PROPOSED] [PLANNED]**
+- [ ] **A-03: One-command quickstart. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/one-command-quickstart`]**
   - Goal: make `renzu up` (or equivalent documented flow) bring up the stack, wait for readiness, and print next actions/URLs; works with documented dependencies only.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/src/` (lifecycle/orchestration module), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/quickstart.md` (or equivalent).
-  - Dependencies: A-01 (supported-environment wording), A-07 (config contract) recommended, A-08 (preflight diagnostics) recommended.
+  - Files touched: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/quickstart.md` (new), `docs/runbooks/troubleshooting.md`, `docs/FEATURES.md`, `TODO.md`.
+  - Dependencies: A-01 (supported-environment wording), A-07 (config contract), A-08 (preflight diagnostics) — all merged.
   - Acceptance criteria: clean-machine quickstart documented and smoke-tested; readiness wait is bounded/actionable; output includes next actions/URLs; no hidden local assumptions.
+  - Verification evidence (2026-12-18): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (146 unit tests, 46 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). `./scripts/ci-local.sh` passed end-to-end (`==> all checks passed`), including incident journey. Not merged or pushed; awaiting maintainer confirmation.
 
 - [ ] **A-04: Stabilize CLI/report contract. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `fbffdf4`]**
   - Goal: versioned report schema, documented exit codes, stable JSON/text output for `report`/`compare`/`diagnose`. `verify`, `doctor`, and global `--output json|text` remain out of scope (A-02/A-08/A-19).
@@ -64,7 +65,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Acceptance criteria: `Config` is the single source of truth for CLI-owned settings; precedence is command flag (where supported) > `RENZU_*` > config file > defaults; `--config` and lifecycle `--target` participate in resolution before the target overlay is loaded; invalid config fails with actionable errors before handlers; secrets are redacted; telemetry startup remains a documented exception; `version` ignores config loading.
   - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (141 unit tests, 42 CLI integration tests, plus remaining workspace/E2E-crate tests; 0 failed). An earlier full `./scripts/ci-local.sh` run passed, including Collector validation and all four E2E scripts. After the final lifecycle `--target` change, two full reruns passed the deterministic checks and early E2E scripts but failed on timing-sensitive incident-journey assertions (p95 delta threshold once, faulted trace topology twice). Config schema version is 1. Merged `--no-ff` to `develop` as `aa7f462` and pushed to `origin/develop`; awaiting maintainer confirmation of `DONE`.
 
-- [ ] **A-08: `renzu doctor` preflight. [APPROVED] [IMPLEMENTED — PROPOSED DONE, branch `feat/doctor-preflight`]**
+- [ ] **A-08: `renzu doctor` preflight. [APPROVED] [IMPLEMENTED — PROPOSED DONE, merged to `develop` as `459b013`]**
   - Goal: check Docker/Compose availability, required ports, config validity, and writable reports dir; print actionable fixes in text or JSON.
   - Files to touch: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/src/doctor.rs` (new module), `apps/renzu/src/config.rs` (actionable error hints), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/troubleshooting.md` (new), `docs/cli-report-contract.md`, `docs/FEATURES.md`.
   - Dependencies: A-07 (config validation/source of truth) — merged to `develop` as `aa7f462`.
