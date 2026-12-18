@@ -312,6 +312,23 @@ impl CliError {
             _ => ExitCode::from(1),
         }
     }
+
+    /// Render this error for operators with a stable category prefix and an
+    /// actionable second line where one is not already present.
+    pub fn render(&self) -> String {
+        match self {
+            CliError::Usage(message) => actionable_error(
+                "usage error",
+                format!("{message}\nfix: run `renzu --help` for valid commands and flags"),
+            ),
+            CliError::Orchestration(message) => actionable_error("orchestration error", message),
+            CliError::Internal(message) => actionable_error("internal error", message),
+            CliError::NotImplemented(message) => actionable_error(
+                "not implemented",
+                format!("{message}\nfix: this command is not implemented yet"),
+            ),
+        }
+    }
 }
 
 /// Abstraction over environment orchestration backends.
@@ -348,9 +365,11 @@ impl Orchestrator for ComposeOrchestrator {
         let env_created = ensure_env_file()?;
         let output = run_docker_compose(&self.files, &["up", "-d"])?;
         if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = stderr.trim();
+            let fix = docker_compose_fix_hint(stderr);
             return Err(CliError::Orchestration(format!(
-                "docker compose up -d failed: {}\nfix: run `renzu doctor`, confirm Docker is running, and check the compose file path",
-                String::from_utf8_lossy(&output.stderr).trim()
+                "docker compose up -d failed: {stderr}\n{fix}"
             )));
         }
         let deadline = Instant::now() + UP_TIMEOUT;
@@ -380,9 +399,11 @@ impl Orchestrator for ComposeOrchestrator {
     fn status(&self) -> Result<ExitCode, CliError> {
         let output = run_docker_compose(&self.files, &["ps"])?;
         if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = stderr.trim();
             return Err(CliError::Orchestration(format!(
-                "docker compose ps failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "docker compose ps failed: {stderr}\n{}",
+                docker_compose_fix_hint(stderr)
             )));
         }
         let services = parse_compose_ps(&String::from_utf8_lossy(&output.stdout));
@@ -639,7 +660,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.up()),
                 Err(err) => {
-                    eprintln!("{err}");
+                    eprintln!("{}", err.render());
                     err.exit_code()
                 }
             }
@@ -649,7 +670,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.status()),
                 Err(err) => {
-                    eprintln!("{err}");
+                    eprintln!("{}", err.render());
                     err.exit_code()
                 }
             }
@@ -659,7 +680,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             match orchestrator_for_target(&config.target, &config) {
                 Ok(orchestrator) => run_or_report(|| orchestrator.down()),
                 Err(err) => {
-                    eprintln!("{err}");
+                    eprintln!("{}", err.render());
                     err.exit_code()
                 }
             }
@@ -777,7 +798,7 @@ fn run_or_report(f: impl FnOnce() -> Result<ExitCode, CliError>) -> ExitCode {
     match f() {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", err.render());
             err.exit_code()
         }
     }
@@ -846,8 +867,83 @@ fn run_docker_compose(files: &[PathBuf], args: &[&str]) -> Result<std::process::
             "docker compose not found\nfix: install Docker Engine with Compose V2, then run `renzu doctor`".to_string(),
         )),
         Err(err) => Err(CliError::Orchestration(format!(
-            "failed to invoke docker compose: {err}\nfix: confirm Docker is installed and runnable, then run `renzu doctor`"
+            "failed to invoke docker compose: {err}\n{}",
+            docker_compose_fix_hint(&err.to_string())
         ))),
+    }
+}
+
+fn docker_compose_fix_hint(detail: &str) -> &'static str {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("port is already allocated")
+        || lower.contains("address already in use")
+        || lower.contains("bind for")
+        || lower.contains("failed to bind")
+    {
+        "fix: free the conflicting local port or stop the process holding it, then run `renzu doctor` and retry"
+    } else if lower.contains("permission denied") {
+        "fix: allow access to the Docker daemon (docker group or rootless Docker), then run `renzu doctor`"
+    } else if lower.contains("cannot connect to the docker daemon")
+        || lower.contains("is the docker daemon running")
+        || lower.contains("connection refused")
+    {
+        "fix: start the Docker daemon/Desktop, then run `renzu doctor`"
+    } else {
+        "fix: confirm Docker is installed and runnable, then run `renzu doctor`"
+    }
+}
+
+fn actionable_error(prefix: &str, err: impl std::fmt::Display) -> String {
+    let detail = err.to_string();
+    if detail.contains("\nfix:") || detail.to_ascii_lowercase().contains("fix:") {
+        format!("{prefix}: {detail}")
+    } else {
+        format!("{prefix}: {detail}\n{}", network_fix_hint(&detail))
+    }
+}
+
+fn network_fix_hint(detail: &str) -> &'static str {
+    let lower = detail.to_ascii_lowercase();
+    let mentions_local_service = lower.contains("127.0.0.1")
+        || lower.contains("localhost")
+        || lower.contains(":3200")
+        || lower.contains(":9090")
+        || lower.contains(":3100")
+        || lower.contains(":3000")
+        || lower.contains(":4317")
+        || lower.contains(":4318")
+        || lower.contains("/health")
+        || lower.contains("/ready")
+        || lower.contains("/faults/")
+        || lower.contains("/db/health")
+        || lower.contains("tempo")
+        || lower.contains("prometheus")
+        || lower.contains("loki")
+        || lower.contains("grafana")
+        || lower.contains("otlp")
+        || lower.contains("collector");
+    if lower.contains("address already in use")
+        || lower.contains("port is already allocated")
+        || lower.contains("failed to bind")
+        || lower.contains("bind for")
+    {
+        "fix: free the conflicting local port or stop the conflicting process, then run `renzu doctor` and retry"
+    } else if lower.contains("connection refused")
+        || lower.contains("failed to connect")
+        || lower.contains("tcp connect error")
+        || lower.contains("dns error")
+        || lower.contains("name or service not known")
+        || lower.contains("no such host")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+    {
+        if mentions_local_service {
+            "fix: confirm the local stack is running (`renzu status`) and endpoints are reachable; run `renzu doctor` and see docs/runbooks/troubleshooting.md"
+        } else {
+            "fix: confirm the target endpoint is reachable and the configured URL is correct"
+        }
+    } else {
+        "fix: run `renzu doctor` and see docs/runbooks/troubleshooting.md"
     }
 }
 
@@ -1321,8 +1417,9 @@ fn profile_correlate_command(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             Err(CliError::Orchestration(format!("unknown run id: {run_id}")))
         }
-        Err(err) => Err(CliError::Orchestration(format!(
-            "failed to correlate profile {run_id}: {err}"
+        Err(err) => Err(CliError::Orchestration(actionable_error(
+            &format!("failed to correlate profile {run_id}"),
+            err,
         ))),
     }
 }
@@ -1378,8 +1475,9 @@ fn diagnose_command(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             Err(CliError::Orchestration(format!("unknown run id: {run_id}")))
         }
-        Err(err) => Err(CliError::Orchestration(format!(
-            "failed to diagnose run {run_id}: {err}"
+        Err(err) => Err(CliError::Orchestration(actionable_error(
+            &format!("failed to diagnose run {run_id}"),
+            err,
         ))),
     }
 }
@@ -1623,6 +1721,36 @@ mod tests {
             result.is_err(),
             "kubectl status should error in test env: {:?}",
             result.ok()
+        );
+    }
+
+    #[test]
+    fn failure_hints_are_actionable_and_stable() {
+        assert!(
+            docker_compose_fix_hint("Bind for 0.0.0.0:8080 failed: port is already allocated")
+                .contains("free the conflicting")
+        );
+        assert!(docker_compose_fix_hint("permission denied").contains("Docker daemon"));
+        assert!(docker_compose_fix_hint("Cannot connect to the Docker daemon").contains("start"));
+        assert!(docker_compose_fix_hint("other error").contains("renzu doctor"));
+
+        let refused =
+            network_fix_hint("tcp connect error at http://127.0.0.1:4317: connection refused");
+        assert!(refused.contains("renzu status"));
+        assert!(refused.contains("renzu doctor"));
+        assert!(network_fix_hint("address already in use").contains("free the conflicting"));
+        assert!(network_fix_hint("dns error resolving example").contains("configured URL"));
+        assert!(network_fix_hint("some failure").contains("renzu doctor"));
+
+        let err =
+            CliError::Orchestration("target health check failed: connection refused".to_string());
+        let rendered = err.render();
+        assert!(rendered.starts_with("orchestration error:"));
+        assert!(rendered.contains("\nfix:"));
+        let with_fix = CliError::Orchestration("already failed\nfix: do this".to_string());
+        assert_eq!(
+            with_fix.render(),
+            "orchestration error: already failed\nfix: do this"
         );
     }
 

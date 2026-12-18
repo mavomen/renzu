@@ -299,6 +299,12 @@ pub fn validate_config(config: &LoadTestConfig) -> Result<(), LoadTestError> {
 /// Returns a [`LoadTestError`] if the gateway is unreachable, the fault cannot
 /// be enabled or disabled, or load generation fails. The fault is always
 /// disabled on the way out, even when load generation fails.
+fn gateway_unreachable_error(health_url: &str, detail: impl std::fmt::Display) -> LoadTestError {
+    LoadTestError::GatewayUnreachable(format!(
+        "{detail} for {health_url}\nfix: confirm the local stack is healthy (`renzu status`), the target URL is correct, and required ports are free (`renzu doctor`)"
+    ))
+}
+
 pub async fn run_load_test(
     config: &LoadTestConfig,
     runtime_config: &Config,
@@ -319,7 +325,11 @@ pub async fn run_load_test(
     let client = Client::builder()
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .build()
-        .map_err(|e| LoadTestError::HttpClient(e.to_string()))?;
+        .map_err(|e| {
+            LoadTestError::HttpClient(format!(
+                "{e}\nfix: check local HTTP/TLS client configuration and retry"
+            ))
+        })?;
 
     // Verify the gateway is up before enabling any fault.
     let health_url = target.health_url();
@@ -327,12 +337,12 @@ pub async fn run_load_test(
         .get(&health_url)
         .send()
         .await
-        .map_err(|e| LoadTestError::GatewayUnreachable(e.to_string()))?;
+        .map_err(|e| gateway_unreachable_error(&health_url, e))?;
     if !health_response.status().is_success() {
-        return Err(LoadTestError::GatewayUnreachable(format!(
-            "health check returned {}",
-            health_response.status()
-        )));
+        return Err(gateway_unreachable_error(
+            &health_url,
+            format!("health check returned {}", health_response.status()),
+        ));
     }
 
     // Annotate the experiment window in Grafana (best-effort; failures are
@@ -953,6 +963,15 @@ mod tests {
             crate::CliError::Usage(_) => {}
             other => panic!("expected Usage, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn gateway_unreachable_error_is_actionable() {
+        let err = gateway_unreachable_error("http://127.0.0.1:8080/health", "connection refused");
+        let rendered = err.to_cli_error().render();
+        assert!(rendered.contains("http://127.0.0.1:8080/health"));
+        assert!(rendered.contains("\nfix:"));
+        assert!(rendered.contains("renzu doctor"));
     }
 
     #[test]

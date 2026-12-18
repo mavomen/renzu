@@ -159,8 +159,16 @@ comparison or a healthy diagnosis.
 | 1 | Command failure | Unknown run ID, unreadable/corrupt/unsupported report, doctor prerequisite failure, internal error. |
 
 `--help` exits 0. Clap usage errors use clap's exit code (2). Command errors are
-mapped centrally through `CliError::exit_code()`; per-command handlers return a
-`CliError` rather than choosing their own failure code.
+mapped centrally through `CliError::exit_code()` and rendered through
+`CliError::render()`; per-command handlers return a `CliError` rather than
+choosing their own failure code.
+
+`CliError::render()` prefixes failures with a stable category (`usage error`,
+`orchestration error`, `internal error`, or `not implemented`). Except where a
+handler already supplied a `fix:` line, it appends one actionable line. Docker
+daemon/permission failures, port conflicts, unreachable local health/fault
+endpoints, and invalid configuration each map to a distinct hint. This does not
+change the exit-code table or the doctor-specific config rendering path above.
 
 ## Versioning policy
 
