@@ -17,7 +17,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 
 ## Next action (maintainer approval required)
 
-- [ ] **A-02: Add `renzu verify` proof command. [APPROVED] [IN_PROGRESS]** — implementing native Rust proofs on `feat/verify-command`; uses a per-command `verify --json` v1 envelope rather than waiting for global `--output` (A-19).
+- [ ] **A-02: Add `renzu verify` proof command. [APPROVED] [DONE]** — implementing native Rust proofs on `feat/verify-command`; uses a per-command `verify --json` v1 envelope rather than waiting for global `--output` (A-19).
 
 ## Maintainer-confirmed DONE
 
@@ -36,7 +36,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Acceptance criteria: ADR records decision, supported workflow/environment, and non-goals; PRD/architecture docs are consistent; no planned behavior described as implemented.
   - Verification evidence: `docs/decisions/0010-v0-1-scope.md` created (ADR format matching 0001-0009); `docs/PRD.md` header project type changed to "Open-source, local-first observability lab kit (not a production platform)"; `docs/ARCHITECTURE.md` Section 1 explicitly states it is not a production monitoring platform and lists no production access control, retention, alert routing, or multi-tenancy. `cargo fmt --all -- --check` passes (no Rust source changes).
 
-- [ ] **A-02: Add `renzu verify` proof command. [APPROVED] [IN_PROGRESS]**
+- [ ] **A-02: Add `renzu verify` proof command. [APPROVED] [DONE]**
   - Goal: one CLI command that runs core proofs (stack health, trace reachability, log/trace correlation, metrics/report sanity) and exits non-zero on failure with actionable diagnostics.
   - Files to touch: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/src/verify.rs` (new), `apps/renzu/tests/cli.rs`, `README.md`, `docs/runbooks/quickstart.md`, `docs/runbooks/troubleshooting.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`. `main.rs` needs no change.
   - Dependencies: A-04 (exit/output contract) is merged; A-19 (global machine-readable output) remains out of scope because `verify` owns a per-command `--json` v1 envelope.

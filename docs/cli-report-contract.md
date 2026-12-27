@@ -3,9 +3,9 @@
 **Status:** Implemented for A-04 and A-14; configuration contract added by A-07;
 `doctor` output added by A-08.
 **Applies to:** `renzu report`, `renzu compare`, `renzu diagnose`,
-`renzu version`, `renzu config validate`, `renzu doctor`, and the report files
-they read. Other command surfaces (`verify`, global `--output json|text`) are
-out of scope and belong to A-02 and A-19.
+`renzu version`, `renzu config validate`, `renzu doctor`, `renzu verify`, and
+the report files they read. Global `--output json|text` remains out of scope
+and belongs to A-19. `verify` owns its own per-command `--json` v1 envelope.
 
 ## Versioned artifacts
 
@@ -18,6 +18,7 @@ out of scope and belong to A-02 and A-19.
 | `report --json` output | `schema_version` | 1 | the report file itself |
 | Resolved `Config` | `config_schema_version` | 1 | `config::CONFIG_SCHEMA_VERSION` |
 | `doctor --json` envelope | `schema_version` | 1 | `doctor::DOCTOR_OUTPUT_SCHEMA_VERSION` |
+| `verify --json` envelope | `schema_version` | 1 | `renzu::VERIFY_OUTPUT_SCHEMA_VERSION` |
 
 The on-disk report schema, the CLI output envelope, the configuration contract,
 and doctor output are versioned **independently**: a report file may gain fields
@@ -76,6 +77,7 @@ Run IDs are `<scenario>-<epoch-ms>`.
 | `diagnose <id>` | deterministic hypothesis list | versioned JSON envelope |
 | `version` | package and schema version text | versioned JSON envelope |
 | `doctor` | deterministic check list with fixes | doctor-schema JSON envelope |
+| `verify` | deterministic check list with fixes | versioned verify JSON envelope |
 
 Text layout is stable within output schema v1: labels and their order do not
 change arbitrarily. JSON is the machine-readable contract; text is for humans
@@ -107,6 +109,13 @@ Failed checks are results: the envelope is printed to stdout and the command
 exits 1. Doctor checks are advisory: a free port can be taken before `renzu up`.
 The doctor schema is intentionally not added to `version --json`; it is reported
 by the doctor envelope itself.
+
+`verify --json` fields: `schema_version`, `target`, `ok`, and `checks`. Each
+check has `name`, `status` (`ok` or `fail`), `detail`, and `fix` (`null` unless
+the check failed). Check order is stable: `stack_health`, `trace_reachability`,
+`log_trace_correlation`, then `metrics_report_sanity`. A failed check still
+produces a result envelope printed to stdout with exit code 1; it is not an
+error path and writes nothing to stderr.
 
 ### Configuration contract v1
 
@@ -154,9 +163,9 @@ comparison or a healthy diagnosis.
 
 | Code | Meaning | Examples |
 |---:|---|---|
-| 0 | Success | Report printed; incompatible/insufficient-data result reported; all doctor checks passed. |
-| 2 | Usage or config parse error | Unknown flag, missing argument, invalid `renzu.json`, invalid value. |
-| 1 | Command failure | Unknown run ID, unreadable/corrupt/unsupported report, doctor prerequisite failure, internal error. |
+| 0 | Success | Report printed; incompatible/insufficient-data result reported; all doctor checks passed; all verify checks passed. |
+| 2 | Usage or config parse error | Unknown flag, missing argument, invalid `renzu.json`, invalid value, `verify` with a non-local target. |
+| 1 | Command failure | Unknown run ID, unreadable/corrupt/unsupported report, doctor prerequisite failure, any verify check failing, internal error. |
 
 `--help` exits 0. Clap usage errors use clap's exit code (2). Command errors are
 mapped centrally through `CliError::exit_code()` and rendered through
@@ -172,7 +181,7 @@ change the exit-code table or the doctor-specific config rendering path above.
 
 ## Versioning policy
 
-- All four schema versions start at 1 and change only by maintainer decision.
+- All five schema versions start at 1 and change only by maintainer decision.
 - Backward-compatible additions keep the same version. Readers ignore unknown
   fields; new fields need serde defaults when read from older files. The config
   file rejects unknown fields, so a new config key is additive only when the
