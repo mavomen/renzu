@@ -70,14 +70,22 @@ Run IDs are `<scenario>-<epoch-ms>`.
 
 ## CLI output modes
 
-| Command | Default (no flag) | With `--json` |
+| Command | Default (no flag) | With `--json` or `--output json` |
 |---|---|---|
 | `report <id>` | deterministic text report | pretty-printed `RunReport`, including `schema_version` |
 | `compare <left> <right>` | deterministic side-by-side table | versioned JSON envelope |
 | `diagnose <id>` | deterministic hypothesis list | versioned JSON envelope |
+| `status` | deterministic service list | versioned status JSON envelope |
 | `version` | package and schema version text | versioned JSON envelope |
 | `doctor` | deterministic check list with fixes | doctor-schema JSON envelope |
 | `verify` | deterministic check list with fixes | versioned verify JSON envelope |
+
+The global `--output json|text` flag (A-19) is authoritative over any per-command
+`--json` flag: `--output json` forces JSON, `--output text` forces text, and when
+absent the per-command `--json` flag applies. `--output` is accepted by every
+subcommand but only changes rendering for `status`, `report`, `compare`,
+`diagnose`, `verify`, and `doctor`. `version` is out of scope for A-19 and keeps
+its own `--json` flag.
 
 Text layout is stable within output schema v1: labels and their order do not
 change arbitrarily. JSON is the machine-readable contract; text is for humans
@@ -116,6 +124,11 @@ the check failed). Check order is stable: `stack_health`, `trace_reachability`,
 `log_trace_correlation`, then `metrics_report_sanity`. A failed check still
 produces a result envelope printed to stdout with exit code 1; it is not an
 error path and writes nothing to stderr.
+
+`status --json` fields: `schema_version`, `target`, `ok`, and `services`. Each
+service has `service` and `health` (`healthy`, `running`, `unhealthy`, `stopped`,
+or `unknown`). `ok` is `true` only when every observed service is ready
+(`healthy` or `running`). Exit code 0 when all services are ready, 1 otherwise.
 
 ### Configuration contract v1
 
@@ -190,8 +203,8 @@ change the exit-code table or the doctor-specific config rendering path above.
   and keep the previous reader supported until explicitly deprecated.
 - Any change to these contracts updates this note, `README.md`, the relevant
   ADR, and the CLI tests in the same change.
-- `--json` is a per-command flag here; a future global `--output json|text`
-  (A-19) must not silently change the envelopes defined above.
+- `--json` is a per-command flag; the global `--output json|text` flag (A-19)
+  is authoritative over `--json` and does not change the envelopes defined above.
 
 ## Related
 

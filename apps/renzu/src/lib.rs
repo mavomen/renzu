@@ -59,6 +59,28 @@ pub struct VersionOutput {
     pub build_metadata: Option<&'static str>,
 }
 
+/// Observed state of one service for `renzu status --output json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusService {
+    /// Service name.
+    pub service: String,
+    /// Observed health state.
+    pub health: String,
+}
+
+/// Versioned JSON envelope for `renzu status --output json`.
+#[derive(Debug, Serialize)]
+pub struct StatusOutput {
+    /// CLI output schema version for this envelope.
+    pub schema_version: u32,
+    /// Resolved configuration target.
+    pub target: String,
+    /// `true` when every observed service is ready.
+    pub ok: bool,
+    /// Observed service states, in stable order.
+    pub services: Vec<StatusService>,
+}
+
 /// Render version information as deterministic human-readable text.
 ///
 /// Labels and their order are part of the v1 output contract.
@@ -85,9 +107,24 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use clap::Subcommand;
+use clap::ValueEnum;
 use rand::{distributions::Alphanumeric, Rng};
+use serde::Serialize;
 use thiserror::Error;
 use tokio::runtime::Runtime;
+
+/// Machine-readable output format selected by the global `--output` flag.
+///
+/// `json` prints the command's versioned JSON envelope; `text` prints the
+/// deterministic human-readable rendering. `--output` is authoritative when
+/// present and overrides any per-command `--json` flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OutputFormat {
+    /// Deterministic human-readable output.
+    Text,
+    /// Versioned JSON envelope.
+    Json,
+}
 
 /// Top-level `renzu` command.
 #[derive(Debug, Parser)]
@@ -100,6 +137,13 @@ struct Cli {
     /// Overrides `RENZU_CONFIG_FILE` and `renzu.json` in the working directory.
     #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
+    /// Output format for machine-readable commands.
+    ///
+    /// `json` prints a versioned envelope; `text` prints human-readable output.
+    /// Overrides any per-command `--json` flag when present. Accepted by
+    /// `status`, `report`, `compare`, `diagnose`, `verify`, and `doctor`.
+    #[arg(long, global = true, value_name = "FORMAT", value_enum)]
+    output: Option<OutputFormat>,
     #[command(subcommand)]
     command: Command,
 }
@@ -349,6 +393,8 @@ trait Orchestrator: std::fmt::Debug {
     fn up(&self) -> Result<ExitCode, CliError>;
     /// Show the status of the environment.
     fn status(&self) -> Result<ExitCode, CliError>;
+    /// Observe the running services and their health states.
+    fn status_services(&self) -> Result<Vec<ServiceStatus>, CliError>;
     /// Tear the environment down.
     fn down(&self) -> Result<ExitCode, CliError>;
 }
@@ -403,7 +449,7 @@ impl Orchestrator for ComposeOrchestrator {
         }
     }
 
-    fn status(&self) -> Result<ExitCode, CliError> {
+    fn status_services(&self) -> Result<Vec<ServiceStatus>, CliError> {
         let output = run_docker_compose(&self.files, &["ps"])?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -413,7 +459,11 @@ impl Orchestrator for ComposeOrchestrator {
                 docker_compose_fix_hint(stderr)
             )));
         }
-        let services = parse_compose_ps(&String::from_utf8_lossy(&output.stdout));
+        Ok(parse_compose_ps(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn status(&self) -> Result<ExitCode, CliError> {
+        let services = self.status_services()?;
         println!("{:<20} HEALTH", "SERVICE");
         for service in &services {
             println!("{:<20} {}", service.service, service.health);
@@ -474,7 +524,7 @@ impl Orchestrator for K8sOrchestrator {
         Ok(ExitCode::from(0))
     }
 
-    fn status(&self) -> Result<ExitCode, CliError> {
+    fn status_services(&self) -> Result<Vec<ServiceStatus>, CliError> {
         let output = std::process::Command::new("kubectl")
             .arg("get")
             .arg("all")
@@ -490,8 +540,42 @@ impl Orchestrator for K8sOrchestrator {
             )));
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
-        print!("{stdout}");
-        Ok(ExitCode::from(0))
+        let mut services = Vec::new();
+        let mut lines = stdout.lines();
+        lines.next(); // skip header row
+        for line in lines {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if tokens.is_empty() {
+                continue;
+            }
+            let service = tokens.first().copied().unwrap_or("?").to_string();
+            let health = if tokens.contains(&"Running") {
+                Health::Running
+            } else {
+                Health::Unknown
+            };
+            services.push(ServiceStatus { service, health });
+        }
+        Ok(services)
+    }
+
+    fn status(&self) -> Result<ExitCode, CliError> {
+        let services = self.status_services()?;
+        println!("{:<20} HEALTH", "SERVICE");
+        for service in &services {
+            println!("{:<20} {}", service.service, service.health);
+        }
+        if services.iter().all(|s| s.health.is_ready()) {
+            Ok(ExitCode::from(0))
+        } else {
+            Err(CliError::Orchestration(
+                "one or more services are not healthy".to_string(),
+            ))
+        }
     }
 
     fn down(&self) -> Result<ExitCode, CliError> {
@@ -578,6 +662,8 @@ enum Health {
     Unhealthy,
     /// The service is not running (exited, dead, created, ...).
     Stopped,
+    /// The service state could not be determined (e.g. k8s best-effort parse).
+    Unknown,
 }
 
 impl Health {
@@ -594,6 +680,7 @@ impl std::fmt::Display for Health {
             Self::Running => write!(f, "running"),
             Self::Unhealthy => write!(f, "unhealthy"),
             Self::Stopped => write!(f, "stopped"),
+            Self::Unknown => write!(f, "unknown"),
         }
     }
 }
@@ -622,6 +709,11 @@ where
             return ExitCode::from(err.exit_code() as u8);
         }
     };
+
+    // Global `--output` applies to `status`, `report`, `compare`, `diagnose`,
+    // `verify`, and `doctor`. `version` is out of scope for A-19 and keeps its
+    // own `--json` flag; `--output` has no effect there.
+    let output = cli.output;
 
     // Version information is independent of configuration: it must work even
     // when a config file is missing or invalid. Clap's `--version` flag is
@@ -656,11 +748,25 @@ where
         }
     };
 
-    dispatch(cli.command, &config)
+    dispatch(cli.command, output, &config)
+}
+
+/// Compute the effective JSON mode: `--output` is authoritative; per-command
+/// `--json` applies only when `--output` is absent.
+fn effective_json(output: Option<OutputFormat>, cmd_json: bool) -> bool {
+    match output {
+        Some(OutputFormat::Json) => true,
+        Some(OutputFormat::Text) => false,
+        None => cmd_json,
+    }
 }
 
 /// Dispatch a parsed command to its handler.
-fn dispatch(command: Command, config: &config::Config) -> ExitCode {
+///
+/// `output` is the global `--output` value (`None` when the flag is absent).
+/// For commands that also carry a per-command `--json` flag, `--output` is
+/// authoritative; `--json` applies only when `--output` is absent.
+fn dispatch(command: Command, output: Option<OutputFormat>, config: &config::Config) -> ExitCode {
     match command {
         Command::Up { compose_file, .. } => {
             let config = with_compose_override(config, compose_file);
@@ -675,7 +781,44 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
         Command::Status { compose_file, .. } => {
             let config = with_compose_override(config, compose_file);
             match orchestrator_for_target(&config.target, &config) {
-                Ok(orchestrator) => run_or_report(|| orchestrator.status()),
+                Ok(orchestrator) => {
+                    if matches!(output, Some(OutputFormat::Json)) {
+                        match orchestrator.status_services() {
+                            Ok(services) => {
+                                let ok = services.iter().all(|s| s.health.is_ready());
+                                let status_output = StatusOutput {
+                                    schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+                                    target: config.target.clone(),
+                                    ok,
+                                    services: services
+                                        .into_iter()
+                                        .map(|s| StatusService {
+                                            service: s.service,
+                                            health: s.health.to_string(),
+                                        })
+                                        .collect(),
+                                };
+                                let json_str = match serde_json::to_string_pretty(&status_output) {
+                                    Ok(s) => s,
+                                    Err(e) => {
+                                        let err =
+                                            CliError::Internal(format!("serialize status: {e}"));
+                                        eprintln!("{}", err.render());
+                                        return err.exit_code();
+                                    }
+                                };
+                                println!("{json_str}");
+                                ExitCode::from(if ok { 0 } else { 1 })
+                            }
+                            Err(err) => {
+                                eprintln!("{}", err.render());
+                                err.exit_code()
+                            }
+                        }
+                    } else {
+                        run_or_report(|| orchestrator.status())
+                    }
+                }
                 Err(err) => {
                     eprintln!("{}", err.render());
                     err.exit_code()
@@ -706,11 +849,11 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             url,
         } => run_or_report(|| load_test(scenario, duration, rate, concurrency, url, config)),
         Command::Report { run_id, json } => {
-            run_or_report(move || report_command(&run_id, json, config))
+            run_or_report(move || report_command(&run_id, effective_json(output, json), config))
         }
-        Command::Compare { left, right, json } => {
-            run_or_report(move || compare_command(&left, &right, json, config))
-        }
+        Command::Compare { left, right, json } => run_or_report(move || {
+            compare_command(&left, &right, effective_json(output, json), config)
+        }),
         Command::Sli {
             run_id,
             availability_target,
@@ -734,7 +877,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             profile_correlate_command(&run_id, &perf_script, perf_offset_seconds, top_n, config)
         }),
         Command::Diagnose { run_id, json } => {
-            run_or_report(move || diagnose_command(&run_id, json, config))
+            run_or_report(move || diagnose_command(&run_id, effective_json(output, json), config))
         }
         Command::MeasureOverhead {
             scenario,
@@ -758,8 +901,12 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
                 config,
             )
         }),
-        Command::Doctor { json } => run_or_report(move || doctor::doctor_command(config, json)),
-        Command::Verify { json } => run_or_report(move || verify::verify_command(config, json)),
+        Command::Doctor { json } => {
+            run_or_report(move || doctor::doctor_command(config, effective_json(output, json)))
+        }
+        Command::Verify { json } => {
+            run_or_report(move || verify::verify_command(config, effective_json(output, json)))
+        }
         Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),
