@@ -175,11 +175,11 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-07 (input validation patterns) recommended.
   - Acceptance criteria: fails fast before side effects; unknown/unsafe values rejected; no arbitrary shell execution; tests cover invalid input paths.
 
-- [ ] **A-24: Known-good demo script. [PROPOSED] [PLANNED]**
-  - Goal: one command/scripted flow: baseline -> fault -> compare -> diagnose -> report, with expected output markers.
-  - Files to touch: `scripts/demo.sh` (name TBD), `README.md`, `docs/runbooks/`, `scripts/ci-local.sh` (only if intentionally wired; confirm).
-  - Dependencies: A-03, A-04, A-09 (decide ownership/merge), A-10.
-  - Acceptance criteria: clean checkout can follow without reading source; markers are stable enough for docs; cleanup/teardown behavior documented.
+- [ ] **A-24: Known-good demo script. [PROPOSED] [IN_PROGRESS]**
+  - Goal: `scripts/demo.sh` runs baseline → fault → compare → diagnose → report flow with stable output markers.
+  - Files to touch: `scripts/demo.sh` (new), `README.md`, `docs/FEATURES.md`, `TODO.md`. Not wired into `scripts/ci-local.sh` (owns its own up/down lifecycle; E2E incident journey covers CI automation).
+  - Dependencies: A-03, A-04, A-09, A-10 — all merged.
+  - Acceptance criteria: clean checkout can run without reading source; markers include `run id:` lines, p95 delta >= 150 ms, positive compare delta, `completion: Complete` reports, fault cleanup verified, stack torn down on exit.
 
 - [ ] **A-25: Troubleshooting runbook. [PROPOSED] [PLANNED]**
   - Goal: symptom -> check -> fix for ports, missing env, collector down, no traces, Loki labels, stale volumes, permission issues.

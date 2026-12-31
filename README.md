@@ -107,6 +107,7 @@ With the stack running:
 ./scripts/e2e-log-trace-correlation.sh    # real request: Loki log -> Tempo trace
 ./scripts/e2e-metrics-report.sh           # Prometheus counter + saved JSON report
 ./scripts/e2e-incident-journey.sh         # baseline vs db-latency, compare, Tempo
+./scripts/demo.sh                         # baseline -> fault -> compare -> diagnose -> report demo
 ```
 
 The correlation script sends `GET /order/<unique-id>` to the gateway, finds the
