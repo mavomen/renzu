@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 clap = { workspace = true }
+clap_complete = { workspace = true }
 thiserror = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
