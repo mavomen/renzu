@@ -29,6 +29,10 @@ platform. There are no releases or published images.
 - Prove log/trace correlation: a traced request produces a Loki log with a
   native `traceid`, and the same ID resolves to a Tempo trace.
 - Run a scenario or load test and save a JSON report with trace deep links.
+- Prove the local stack end-to-end with `renzu verify`: it checks stack health,
+  trace reachability in Tempo, log/trace correlation between Loki and Tempo,
+  and metrics/report sanity in Prometheus, printing a versioned JSON envelope
+  with `--json`.
 
 ## Requirements
 
@@ -177,6 +181,8 @@ cargo run -p renzu -- load-test --scenario baseline --duration 10 --rate 20
 cargo run -p renzu -- report <run-id>
 cargo run -p renzu -- compare <baseline-run-id> <comparison-run-id>
 cargo run -p renzu -- diagnose <run-id>
+cargo run -p renzu -- verify
+cargo run -p renzu -- verify --json
 ```
 
 `renzu doctor` checks the resolved config, Docker CLI, Compose V2, Docker daemon,
@@ -197,13 +203,14 @@ on their default loopback ports.
 
 ### Output modes and exit codes
 
-`report`, `compare`, `diagnose`, `version`, and `doctor` print deterministic
-human-readable text by default and emit stable JSON with `--json`. On-disk
-reports use schema version 1, carried in `schema_version`; `compare --json`,
+`report`, `compare`, `diagnose`, `version`, `doctor`, and `verify` print
+deterministic human-readable text by default and emit stable JSON with `--json`.
+On-disk reports use schema version 1, carried in `schema_version`; `compare --json`,
 `diagnose --json`, and `version --json` use a separately versioned CLI output
-envelope, also at version 1. `doctor --json` has its own v1 schema envelope.
-Command results go to stdout; command errors and structured warnings go to
-stderr. Exit codes are stable: `0` success, `2` usage or config parse error, and
+envelope, also at version 1. `doctor --json` has its own v1 schema envelope, and
+`verify --json` uses its own v1 envelope with `schema_version`, `target`, `ok`,
+and `checks`. Command results go to stdout; command errors and structured
+warnings go to stderr. Exit codes are stable: `0` success, `2` usage or config parse error, and
 `1` command failure (unknown run ID, unreadable or unsupported report, doctor
 prerequisite failure, or internal error).
 See [the CLI/report contract](docs/cli-report-contract.md) for field and

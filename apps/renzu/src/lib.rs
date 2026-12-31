@@ -22,6 +22,7 @@ mod sli;
 mod slo;
 mod target;
 pub mod telemetry;
+mod verify;
 
 /// Current schema version for versioned CLI JSON output envelopes.
 ///
@@ -259,6 +260,12 @@ enum Command {
     },
     /// Check local prerequisites and print actionable fixes.
     Doctor {
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Run end-to-end observability proofs against the local stack.
+    Verify {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value = "false")]
         json: bool,
@@ -752,6 +759,7 @@ fn dispatch(command: Command, config: &config::Config) -> ExitCode {
             )
         }),
         Command::Doctor { json } => run_or_report(move || doctor::doctor_command(config, json)),
+        Command::Verify { json } => run_or_report(move || verify::verify_command(config, json)),
         Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),
