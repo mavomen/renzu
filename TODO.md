@@ -157,11 +157,11 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-02 (shares proof primitives), A-04/A-19 (output/exit contract).
   - Acceptance criteria: faster than full verify; clear pass/fail; bounded timeout; actionable diagnostics.
 
-- [ ] **A-21: Shell completions. [PROPOSED] [PLANNED]**
+- [ ] **A-21: Shell completions. [PROPOSED] [IN_PROGRESS]**
   - Goal: generate bash/zsh/fish completions.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/tests/cli.rs` (smoke), `README.md`.
+  - Files to touch: `apps/renzu/Cargo.toml`, `apps/renzu/src/lib.rs` (the CLI lives here; no `cli.rs` or `main.rs` subcommand split), `apps/renzu/tests/cli.rs`, `README.md`, `docs/FEATURES.md`, `TODO.md`. Added `clap_complete` dependency.
   - Dependencies: stable command/flag surface (A-04/A-19/A-14 influence).
-  - Acceptance criteria: documented install for bash/zsh/fish; generation command tested/smoke-tested.
+  - Acceptance criteria: documented install for bash/zsh/fish; generation command tested/smoke-tested. `renzu completions <shell>` exits 0 on valid shell, exit 2 on invalid shell.
 
 - [ ] **A-22: Scenario catalog doc. [PROPOSED] [PLANNED]**
   - Goal: for each built-in scenario document purpose, trigger, expected signals, blast radius, cleanup, and verification query.

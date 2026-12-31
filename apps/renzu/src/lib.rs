@@ -106,9 +106,11 @@ use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use clap::CommandFactory;
 use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
+use clap_complete::Shell;
 use rand::{distributions::Alphanumeric, Rng};
 use serde::Serialize;
 use thiserror::Error;
@@ -329,6 +331,12 @@ enum Command {
     Config {
         #[command(subcommand)]
         subcommand: config::ConfigCommand,
+    },
+    /// Generate shell completion scripts for bash, zsh, or fish.
+    Completions {
+        /// Shell to generate completions for.
+        #[arg(value_enum)]
+        shell: Shell,
     },
 }
 
@@ -976,6 +984,11 @@ fn dispatch(command: Command, output: Option<OutputFormat>, config: &config::Con
         Command::Config { subcommand } => match subcommand {
             config::ConfigCommand::Validate => run_or_report(move || config_validate(config)),
         },
+        Command::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "renzu", &mut std::io::stdout());
+            ExitCode::from(0)
+        }
     }
 }
 

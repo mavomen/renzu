@@ -194,6 +194,9 @@ cargo run -p renzu -- verify
 cargo run -p renzu -- verify --json
 cargo run -p renzu -- smoke
 cargo run -p renzu -- smoke --json
+cargo run -p renzu -- completions bash
+cargo run -p renzu -- completions zsh
+cargo run -p renzu -- completions fish
 ```
 
 `renzu doctor` checks the resolved config, Docker CLI, Compose V2, Docker daemon,
@@ -244,6 +247,23 @@ output does not load configuration, so it works with a missing or invalid
 config. The package version stays `0.0.0` until a maintainer approves a
 release. Optional build metadata appears only when `RENZU_BUILD_METADATA` is
 set at compile time.
+
+### Shell completions
+
+`renzu completions <shell>` prints a completion script for `bash`, `zsh`, or
+`fish` to stdout. Install it for your shell:
+
+```bash
+# bash
+renzu completions bash > ~/.bash_completion.d/renzu
+# zsh
+renzu completions zsh > ~/.zsh/completions/_renzu
+# fish
+renzu completions fish > ~/.config/fish/completions/renzu.fish
+```
+
+Restart your shell or source the completion file for tab completion to take
+effect.
 
 `up`, `status`, and `down` use `compose.yaml` with the `compose.local.yaml`
 overlay from the current directory unless `compose_file` is resolved from

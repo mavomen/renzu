@@ -1820,3 +1820,70 @@ fn report_prune_requires_filter() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn completions_bash_emits_script() {
+    let output = renzu()
+        .args(["completions", "bash"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("renzu"),
+        "bash completions missing binary name: {stdout}"
+    );
+    assert!(
+        stdout.contains("doctor") || stdout.contains("_renzu"),
+        "bash completions missing command references: {stdout}"
+    );
+}
+
+#[test]
+fn completions_zsh_emits_script() {
+    let output = renzu()
+        .args(["completions", "zsh"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.is_empty(), "zsh completions stdout empty");
+    assert!(
+        stdout.contains("renzu") || stdout.contains("#compdef"),
+        "zsh completions missing expected content: {stdout}"
+    );
+}
+
+#[test]
+fn completions_fish_emits_script() {
+    let output = renzu()
+        .args(["completions", "fish"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.is_empty(), "fish completions stdout empty");
+    assert!(
+        stdout.contains("renzu") || stdout.contains("complete"),
+        "fish completions missing expected content: {stdout}"
+    );
+}
+
+#[test]
+fn completions_unknown_shell_exits_two() {
+    let output = renzu()
+        .args(["completions", "bogus"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "invalid shell should exit 2, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "stdout must be empty on usage error: {:?}",
+        output.stdout
+    );
+}
