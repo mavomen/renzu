@@ -82,5 +82,7 @@ endpoint means the local stack is not ready, so no fault is enabled.
 
 Docker/Compose version reporting, identifying the process that owns a
 conflicting port, enumerating missing `.env`/config keys, and deeper writability
-checks are planned for A-15. `renzu verify` (A-02) covers end-to-end proofs after
-the stack is running.
+checks are planned for A-15. `renzu verify` (A-02) covers end-to-end proofs after the stack is running.
+`renzu smoke` (A-20) is a faster confidence check: stack readiness, one traced
+request, and one Prometheus metric probe. Use smoke for quick confidence after
+`renzu up`; use verify for the full four-proof end-to-end proof.

@@ -44,6 +44,7 @@ set -euo pipefail
 cargo run -p renzu -- doctor
 cargo run -p renzu -- up
 cargo run -p renzu -- status
+cargo run -p renzu -- status --output json
 ```
 
 Expected markers:
@@ -56,6 +57,27 @@ Expected markers:
 
 If any step fails, follow the `fix:` line and see
 [troubleshooting.md](troubleshooting.md) before continuing.
+
+For a fast confidence check before running load tests, use `renzu smoke`:
+
+```bash
+cargo run -p renzu -- smoke
+```
+
+It checks stack readiness, sends one traced request, and probes Prometheus for
+a request metric — a bounded subset of `renzu verify`. Print JSON with
+`--json`. If smoke fails, fix the reported issue before running load tests.
+
+The same baseline → fault → compare → diagnose → report flow is available as
+one scripted command:
+
+```bash
+./scripts/demo.sh
+```
+
+See `scripts/demo.sh` for the full flow and expected markers, and
+[`scripts/e2e-incident-journey.sh`](../../scripts/e2e-incident-journey.sh) for
+the automated CI proof.
 
 ## 2. Run the baseline workload
 
