@@ -218,11 +218,9 @@ enum Command {
     },
     /// Show a report for a run.
     Report {
-        /// Run identifier to report on.
-        run_id: String,
-        /// Emit machine-readable JSON output.
-        #[arg(long, default_value = "false")]
-        json: bool,
+        /// Report subcommand.
+        #[command(subcommand)]
+        subcommand: ReportCommand,
     },
     /// Compare two saved experiment reports and print metric deltas.
     Compare {
@@ -331,6 +329,44 @@ enum Command {
     Config {
         #[command(subcommand)]
         subcommand: config::ConfigCommand,
+    },
+}
+
+/// Report subcommands.
+#[derive(Debug, Subcommand)]
+enum ReportCommand {
+    /// Show a report for a run.
+    Show {
+        /// Run identifier to report on.
+        run_id: String,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// List saved experiment reports.
+    List {
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+        /// Only list reports whose scenario matches this value.
+        #[arg(long)]
+        scenario: Option<String>,
+    },
+    /// Prune saved experiment reports (destructive; requires --force).
+    Prune {
+        /// Only delete reports whose scenario matches this value.
+        #[arg(long)]
+        scenario: Option<String>,
+        /// Only delete reports older than this duration (e.g. `7d`, `24h`, `60m`, `3600`).
+        #[arg(long)]
+        older_than: Option<String>,
+        /// Delete all matching reports regardless of scenario or age.
+        #[arg(long)]
+        all: bool,
+        /// Actually delete matching reports. Without this flag the command reports
+        /// what would be deleted without removing any files.
+        #[arg(long, default_value = "false")]
+        force: bool,
     },
 }
 
@@ -855,9 +891,28 @@ fn dispatch(command: Command, output: Option<OutputFormat>, config: &config::Con
             concurrency,
             url,
         } => run_or_report(|| load_test(scenario, duration, rate, concurrency, url, config)),
-        Command::Report { run_id, json } => {
-            run_or_report(move || report_command(&run_id, effective_json(output, json), config))
-        }
+        Command::Report { subcommand } => match subcommand {
+            ReportCommand::Show { run_id, json } => {
+                run_or_report(move || report_command(&run_id, effective_json(output, json), config))
+            }
+            ReportCommand::List { json, scenario } => run_or_report(move || {
+                list_command(scenario.as_deref(), effective_json(output, json), config)
+            }),
+            ReportCommand::Prune {
+                scenario,
+                older_than,
+                all,
+                force,
+            } => run_or_report(move || {
+                prune_command(
+                    scenario.as_deref(),
+                    older_than.as_deref(),
+                    all,
+                    force,
+                    config,
+                )
+            }),
+        },
         Command::Compare { left, right, json } => run_or_report(move || {
             compare_command(&left, &right, effective_json(output, json), config)
         }),
@@ -1387,6 +1442,129 @@ fn report_command(run_id: &str, json: bool, config: &config::Config) -> Result<E
         }
         Err(err) => Err(report_read_error(run_id, err)),
     }
+}
+
+/// Entry for `report list` output.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportListEntry {
+    pub run_id: String,
+    pub scenario: String,
+    pub completion_status: String,
+    pub duration_secs: u64,
+    pub counts_total: u64,
+    pub counts_successful: u64,
+    pub counts_failed: u64,
+    pub latency_p95_ms: f64,
+    pub throughput_rps: f64,
+    pub start_time: String,
+    pub file: String,
+}
+
+/// Versioned JSON envelope for `report list --json`.
+#[derive(Debug, Serialize)]
+pub struct ReportListOutput {
+    pub schema_version: u32,
+    pub target: String,
+    pub reports: Vec<ReportListEntry>,
+}
+
+/// List saved experiment reports and print them to stdout.
+///
+/// Text is the default; `--json` prints a versioned envelope.
+fn list_command(
+    scenario: Option<&str>,
+    json: bool,
+    config: &config::Config,
+) -> Result<ExitCode, CliError> {
+    let reports = report::list_reports(config);
+    let filtered: Vec<&report::RunReport> = match scenario {
+        Some(s) => reports.iter().filter(|r| r.scenario == s).collect(),
+        None => reports.iter().collect(),
+    };
+
+    if json {
+        let entries: Vec<ReportListEntry> = filtered
+            .iter()
+            .map(|r| ReportListEntry {
+                run_id: r.run_id.clone(),
+                scenario: r.scenario.clone(),
+                completion_status: format!("{:?}", r.completion_status),
+                duration_secs: r.duration_secs,
+                counts_total: r.counts.total,
+                counts_successful: r.counts.successful,
+                counts_failed: r.counts.failed,
+                latency_p95_ms: r.latency.p95_ms,
+                throughput_rps: r.throughput_rps,
+                start_time: r.start_time.clone(),
+                file: format!("{}.json", r.run_id),
+            })
+            .collect();
+        let output = ReportListOutput {
+            schema_version: CLI_OUTPUT_SCHEMA_VERSION,
+            target: config.target.clone(),
+            reports: entries,
+        };
+        let json_str = serde_json::to_string_pretty(&output)
+            .map_err(|e| CliError::Internal(format!("serialize report list: {e}")))?;
+        println!("{json_str}");
+    } else {
+        if filtered.is_empty() {
+            println!("no reports found");
+        } else {
+            println!("RUN ID                        SCENARIO   DURATION  REQUESTS     P95 MS   COMPLETION");
+            for r in filtered {
+                println!(
+                    "{:<28} {:<10} {:<9} {}/{}      {:<7.1} {:?}",
+                    r.run_id,
+                    r.scenario,
+                    r.duration_secs,
+                    r.counts.successful,
+                    r.counts.total,
+                    r.latency.p95_ms,
+                    r.completion_status
+                );
+            }
+        }
+    }
+    Ok(ExitCode::from(0))
+}
+
+/// Prune saved experiment reports.
+///
+/// Without `--force` the command reports what would be deleted without removing
+/// any files (dry-run). Requires at least one of `--scenario`/`--older-than`/
+/// `--all` to avoid accidental mass deletion.
+fn prune_command(
+    scenario: Option<&str>,
+    older_than: Option<&str>,
+    all: bool,
+    force: bool,
+    config: &config::Config,
+) -> Result<ExitCode, CliError> {
+    if !all && scenario.is_none() && older_than.is_none() {
+        return Err(CliError::Usage(
+            "prune requires at least one of --scenario, --older-than, or --all".to_string(),
+        ));
+    }
+    let older_than_secs = match older_than {
+        Some(d) => Some(
+            report::parse_duration(d)
+                .map_err(|e| CliError::Usage(format!("invalid --older-than value: {e}")))?,
+        ),
+        None => None,
+    };
+    let (deleted, would_delete) =
+        report::prune_reports(config, scenario, older_than_secs, force)
+            .map_err(|e| CliError::Orchestration(format!("failed to prune reports: {e}")))?;
+    if force {
+        println!("deleted {} report(s)", deleted);
+    } else {
+        println!(
+            "would delete {} report(s) (use --force to delete)",
+            would_delete
+        );
+    }
+    Ok(ExitCode::from(0))
 }
 
 /// Compare two saved experiment reports and print a delta table to stdout.

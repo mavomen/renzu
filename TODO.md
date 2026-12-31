@@ -139,11 +139,11 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-03 (lifecycle semantics), A-07.
   - Acceptance criteria: no data loss by default; destructive actions require explicit flag/confirmation; clear warnings and docs; tests cover default-safe behavior.
 
-- [ ] **A-18: Report lifecycle. [PROPOSED] [PLANNED]**
+- [ ] **A-18: Report lifecycle. [PROPOSED] [IN_PROGRESS]**
   - Goal: `renzu report list` (and optional prune/filter by age/scenario) with stable run metadata.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/report.rs`, `apps/renzu/src/` (report store/listing module if needed), `apps/renzu/tests/cli.rs`, `README.md`.
+  - Files to touch: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs`), `apps/renzu/src/report.rs`, `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`. Refactored `renzu report` into `renzu report show/list/prune` subcommands.
   - Dependencies: A-04 (report schema/metadata stability).
-  - Acceptance criteria: users can locate runs without manual file spelunking; list output is stable/machine-readable; any prune/filter is opt-in and tested; no silent deletion.
+  - Acceptance criteria: users can locate runs without manual file spelunking; list output is stable/machine-readable; any prune/filter is opt-in and tested; no silent deletion. `--force` required for actual deletion; defaults to dry-run.
 
 - [ ] **A-19: Machine-readable output. [PROPOSED] [IN_PROGRESS]**
   - Goal: `--output json|text` for `status`, `report`, `compare`, `diagnose`, `verify`, and `doctor`.

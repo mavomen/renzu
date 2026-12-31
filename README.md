@@ -185,6 +185,9 @@ cargo run -p renzu -- --help
 cargo run -p renzu -- scenario list
 cargo run -p renzu -- load-test --scenario baseline --duration 10 --rate 20
 cargo run -p renzu -- report <run-id>
+cargo run -p renzu -- report list
+cargo run -p renzu -- report list --json
+cargo run -p renzu -- report prune --scenario baseline --force
 cargo run -p renzu -- compare <baseline-run-id> <comparison-run-id>
 cargo run -p renzu -- diagnose <run-id>
 cargo run -p renzu -- verify
@@ -211,23 +214,24 @@ on their default loopback ports.
 
 ### Output modes and exit codes
 
-`report`, `compare`, `diagnose`, `status`, `version`, `doctor`, `verify`, and
-`smoke` print deterministic human-readable text by default and emit stable JSON
-with `--json`. The global `--output json|text` flag (A-19) is authoritative over
-any per-command `--json` flag: `--output json` forces JSON, `--output text`
-forces text, and when absent `--json` applies. `status` gained JSON output via
-`--output json`.
+`report show`, `report list`, `report prune`, `compare`, `diagnose`, `status`,
+`version`, `doctor`, `verify`, and `smoke` print deterministic human-readable
+text by default and emit stable JSON with `--json`. The global `--output
+json|text` flag (A-19) is authoritative over any per-command `--json` flag:
+`--output json` forces JSON, `--output text` forces text, and when absent
+`--json` applies. `status` gained JSON output via `--output json`.
 On-disk reports use schema version 1, carried in `schema_version`; `compare --json`,
 `diagnose --json`, and `version --json` use a separately versioned CLI output
 envelope, also at version 1. `doctor --json` has its own v1 schema envelope, and
 `verify --json` uses its own v1 envelope with `schema_version`, `target`, `ok`,
 and `checks`. `status --output json` uses the CLI output schema v1 envelope with
 `schema_version`, `target`, `ok`, and `services`. `smoke --json` uses its own v1
-envelope with `schema_version`, `target`, `ok`, and `checks`. Command results go
-to stdout; command errors and structured warnings go to stderr. Exit codes are
-stable: `0` success, `2` usage or config parse error, and `1` command failure
-(unknown run ID, unreadable or unsupported report, doctor prerequisite failure,
-or internal error).
+envelope with `schema_version`, `target`, `ok`, and `checks`. `report list --json`
+uses the CLI output schema v1 envelope with `schema_version`, `target`, and
+`reports`. Command results go to stdout; command errors and structured warnings
+go to stderr. Exit codes are stable: `0` success, `2` usage or config parse
+error, and `1` command failure (unknown run ID, unreadable or unsupported report,
+doctor prerequisite failure, or internal error).
 See [the CLI/report contract](docs/cli-report-contract.md) for field and
 compatibility rules.
 

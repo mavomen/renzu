@@ -94,6 +94,7 @@ fn scenario_list_prints_names_to_stdout_with_empty_stderr() {
 fn report_unknown_run_id_exits_one() {
     let output = renzu()
         .arg("report")
+        .arg("show")
         .arg("does-not-exist")
         .output()
         .expect("failed to execute renzu binary");
@@ -115,6 +116,7 @@ fn report_reads_saved_report() {
     fs::write(&report_path, json).expect("write report fixture");
     let output = renzu()
         .arg("report")
+        .arg("show")
         .arg(run_id)
         .output()
         .expect("failed to execute renzu binary");
@@ -532,7 +534,7 @@ fn report_uses_reports_dir_from_config_file() {
         .arg("--config")
         .arg(&config_path)
         .env_remove("RENZU_REPORTS_DIR")
-        .args(["report", "config-dir-run", "--json"])
+        .args(["report", "show", "config-dir-run", "--json"])
         .output()
         .expect("execute renzu");
     assert_eq!(
@@ -1077,7 +1079,7 @@ fn report_text_and_json_success_have_stable_markers() {
     write_report_fixture(&dir, "contract-report", "baseline", 100, 0, 10.0, 1);
 
     let text = renzu_with_reports(&dir)
-        .args(["report", "contract-report"])
+        .args(["report", "show", "contract-report"])
         .output()
         .expect("execute renzu");
     assert_eq!(text.status.code(), Some(0));
@@ -1099,7 +1101,7 @@ fn report_text_and_json_success_have_stable_markers() {
     }
 
     let json = renzu_with_reports(&dir)
-        .args(["report", "contract-report", "--json"])
+        .args(["report", "show", "contract-report", "--json"])
         .output()
         .expect("execute renzu");
     assert_eq!(json.status.code(), Some(0));
@@ -1116,7 +1118,7 @@ fn report_text_and_json_unknown_run_exit_one() {
     let dir = temp_reports_dir();
     for extra in [None, Some("--json")] {
         let mut command = renzu_with_reports(&dir);
-        command.args(["report", "missing-report"]);
+        command.args(["report", "show", "missing-report"]);
         if let Some(flag) = extra {
             command.arg(flag);
         }
@@ -1139,7 +1141,7 @@ fn report_rejects_unsupported_schema_and_corrupt_json() {
     ] {
         for extra in [None, Some("--json")] {
             let mut command = renzu_with_reports(&dir);
-            command.args(["report", run_id]);
+            command.args(["report", "show", run_id]);
             if let Some(flag) = extra {
                 command.arg(flag);
             }
@@ -1704,5 +1706,117 @@ fn smoke_non_local_target_exits_two() {
         output.stdout.is_empty(),
         "stdout must be empty on usage error: {:?}",
         output.stdout
+    );
+}
+
+#[test]
+fn report_list_empty_dir() {
+    let dir = temp_reports_dir();
+    let output = renzu_with_reports(&dir)
+        .args(["report", "list"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("no reports found"), "stdout: {stdout}");
+}
+
+#[test]
+fn report_list_shows_saved_reports() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "baseline-100", "baseline", 100, 5, 10.0, 1);
+    write_report_fixture(&dir, "db-latency-200", "db-latency", 200, 20, 5.0, 1);
+    let output = renzu_with_reports(&dir)
+        .args(["report", "list"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("baseline-100"), "stdout: {stdout}");
+    assert!(stdout.contains("db-latency-200"), "stdout: {stdout}");
+    assert!(stdout.contains("baseline"), "stdout: {stdout}");
+    assert!(stdout.contains("db-latency"), "stdout: {stdout}");
+}
+
+#[test]
+fn report_list_json_has_versioned_envelope() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "baseline-100", "baseline", 100, 5, 10.0, 1);
+    let output = renzu_with_reports(&dir)
+        .args(["report", "list", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["target"], "local");
+    let reports = value["reports"].as_array().expect("reports array");
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["run_id"], "baseline-100");
+    assert_eq!(reports[0]["scenario"], "baseline");
+    assert!(reports[0]["file"].is_string());
+    assert!(reports[0]["start_time"].is_string());
+}
+
+#[test]
+fn report_list_scenario_filter() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "baseline-100", "baseline", 100, 5, 10.0, 1);
+    write_report_fixture(&dir, "db-latency-200", "db-latency", 200, 20, 5.0, 1);
+    let output = renzu_with_reports(&dir)
+        .args(["report", "list", "--scenario", "baseline"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("baseline-100"), "stdout: {stdout}");
+    assert!(!stdout.contains("db-latency-200"), "stdout: {stdout}");
+}
+
+#[test]
+fn report_prune_dry_run_does_not_delete() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "baseline-100", "baseline", 100, 5, 10.0, 1);
+    write_report_fixture(&dir, "db-latency-200", "db-latency", 200, 20, 5.0, 1);
+    let output = renzu_with_reports(&dir)
+        .args(["report", "prune", "--scenario", "baseline"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("would delete"), "stdout: {stdout}");
+    assert!(dir.join("baseline-100.json").exists());
+    assert!(dir.join("db-latency-200.json").exists());
+}
+
+#[test]
+fn report_prune_force_deletes_matching() {
+    let dir = temp_reports_dir();
+    write_report_fixture(&dir, "baseline-100", "baseline", 100, 5, 10.0, 1);
+    write_report_fixture(&dir, "db-latency-200", "db-latency", 200, 20, 5.0, 1);
+    let output = renzu_with_reports(&dir)
+        .args(["report", "prune", "--scenario", "baseline", "--force"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("deleted"), "stdout: {stdout}");
+    assert!(!dir.join("baseline-100.json").exists());
+    assert!(dir.join("db-latency-200.json").exists());
+}
+
+#[test]
+fn report_prune_requires_filter() {
+    let dir = temp_reports_dir();
+    let output = renzu_with_reports(&dir)
+        .args(["report", "prune", "--force"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("requires at least one of"),
+        "stderr: {stderr}"
     );
 }
