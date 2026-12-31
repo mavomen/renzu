@@ -72,7 +72,9 @@ Run IDs are `<scenario>-<epoch-ms>`.
 
 | Command | Default (no flag) | With `--json` or `--output json` |
 |---|---|---|
-| `report <id>` | deterministic text report | pretty-printed `RunReport`, including `schema_version` |
+| `report show <id>` | deterministic text report | pretty-printed `RunReport`, including `schema_version` |
+| `report list` | deterministic report table | versioned report list JSON envelope |
+| `report prune` | dry-run listing (no deletion) | deletion summary |
 | `compare <left> <right>` | deterministic side-by-side table | versioned JSON envelope |
 | `diagnose <id>` | deterministic hypothesis list | versioned JSON envelope |
 | `status` | deterministic service list | versioned status JSON envelope |
@@ -84,9 +86,9 @@ Run IDs are `<scenario>-<epoch-ms>`.
 The global `--output json|text` flag (A-19) is authoritative over any per-command
 `--json` flag: `--output json` forces JSON, `--output text` forces text, and when
 absent the per-command `--json` flag applies. `--output` is accepted by every
-subcommand but only changes rendering for `status`, `report`, `compare`,
-`diagnose`, `verify`, and `doctor`. `version` is out of scope for A-19 and keeps
-its own `--json` flag.
+subcommand but only changes rendering for `status`, `report show`, `report list`,
+`report prune`, `compare`, `diagnose`, `verify`, and `doctor`. `version` is out
+of scope for A-19 and keeps its own `--json` flag.
 
 Text layout is stable within output schema v1: labels and their order do not
 change arbitrarily. JSON is the machine-readable contract; text is for humans
@@ -136,6 +138,17 @@ has `name`, `status` (`ok` or `fail`), `detail`, and `fix` (`null` unless the
 check failed). Check order is stable: `stack_readiness`, `traced_request`, then
 `metric_proof`. A failed check still produces a result envelope printed to stdout
 with exit code 1; it is not an error path and writes nothing to stderr.
+
+`report list --json` fields: `schema_version`, `target`, and `reports`. Each
+report entry has `run_id`, `scenario`, `completion_status`, `duration_secs`,
+`counts_total`, `counts_successful`, `counts_failed`, `latency_p95_ms`,
+`throughput_rps`, `start_time`, and `file`. Entries are sorted by run ID.
+When no reports exist, `reports` is an empty array.
+
+`report prune` prints a deletion summary to stdout (e.g. `deleted N report(s)`
+or `would delete N report(s) (use --force to delete)`). Without `--force` no
+files are removed. Requires at least one of `--scenario`, `--older-than`, or
+`--all`.
 
 ### Configuration contract v1
 

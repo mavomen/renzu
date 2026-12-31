@@ -286,6 +286,127 @@ fn validate_schema_version(report: &RunReport, path: &Path) -> std::io::Result<(
     ))
 }
 
+/// List all saved experiment reports in the resolved reports directory.
+///
+/// Reports are parsed from `<reports_dir>/<run-id>.json`. Unparseable or
+/// corrupt files are skipped silently (listing is advisory). Results are
+/// sorted by run ID for deterministic output.
+pub fn list_reports(config: &crate::config::Config) -> Vec<RunReport> {
+    let dir = Path::new(&config.reports_dir);
+    let mut reports: Vec<RunReport> = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(json) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(report) = serde_json::from_str::<RunReport>(&json) else {
+                continue;
+            };
+            reports.push(report);
+        }
+    }
+    reports.sort_by(|a, b| a.run_id.cmp(&b.run_id));
+    reports
+}
+
+/// Parse a duration string like `7d`, `24h`, `60m`, `3600` into seconds.
+///
+/// A bare number is interpreted as seconds. Suffixes: `d` (days), `h` (hours),
+/// `m` (minutes), `s` (seconds).
+pub fn parse_duration(value: &str) -> Result<u64, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("duration must not be empty".to_string());
+    }
+    let (num_str, suffix) =
+        if let Some((rest, suf)) = value.split_once(|c: char| !c.is_ascii_digit()) {
+            (rest, suf)
+        } else {
+            (value, "")
+        };
+    let num: u64 = num_str
+        .parse()
+        .map_err(|_| format!("invalid duration value: {value}"))?;
+    let seconds = match suffix {
+        "" => num,
+        "s" => num,
+        "m" => num
+            .checked_mul(60)
+            .ok_or_else(|| format!("duration overflow: {value}"))?,
+        "h" => num
+            .checked_mul(3600)
+            .ok_or_else(|| format!("duration overflow: {value}"))?,
+        "d" => num
+            .checked_mul(86400)
+            .ok_or_else(|| format!("duration overflow: {value}"))?,
+        other => return Err(format!("unsupported duration suffix: {other}")),
+    };
+    Ok(seconds)
+}
+
+/// Prune saved experiment reports matching the given filters.
+///
+/// When `force` is false, no files are removed; the returned second value is
+/// the count that would be deleted. When `force` is true, matching files are
+/// deleted and the returned first value is the count actually deleted.
+/// `older_than_secs` filters reports whose embedded epoch-ms run ID is older
+/// than the given seconds. `scenario` filters by scenario name. When both are
+/// None, all reports match.
+pub fn prune_reports(
+    config: &crate::config::Config,
+    scenario: Option<&str>,
+    older_than_secs: Option<u64>,
+    force: bool,
+) -> std::io::Result<(usize, usize)> {
+    let dir = Path::new(&config.reports_dir);
+    if !dir.exists() {
+        return Ok((0, 0));
+    }
+    let mut to_delete: Vec<std::path::PathBuf> = Vec::new();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let run_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if let Some(s) = scenario {
+                if !run_id.starts_with(&format!("{s}-")) {
+                    continue;
+                }
+            }
+            if let Some(older_secs) = older_than_secs {
+                let epoch_ms: u64 = run_id
+                    .rsplit_once('-')
+                    .and_then(|(_, ms)| ms.parse::<u64>().ok())
+                    .unwrap_or(0);
+                if epoch_ms == 0 || now_ms.saturating_sub(epoch_ms) < older_secs * 1000 {
+                    continue;
+                }
+            }
+            to_delete.push(path);
+        }
+    }
+    if !force {
+        return Ok((0, to_delete.len()));
+    }
+    let mut deleted = 0usize;
+    for path in to_delete {
+        if fs::remove_file(&path).is_ok() {
+            deleted += 1;
+        }
+    }
+    Ok((deleted, 0))
+}
+
 /// Render a report as deterministic human-readable text.
 ///
 /// Labels and their order are part of the v1 text output contract; values come
