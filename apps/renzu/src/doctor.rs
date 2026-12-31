@@ -29,6 +29,29 @@ pub const REQUIRED_PORTS: &[u16] = &[
     3000, 3100, 3200, 4317, 4318, 4319, 8080, 8081, 9090, 9464, 13133,
 ];
 
+/// Extract a dotted version string (for example `27.0.0` or `v2.27.0`) from
+/// command output such as `docker --version` or `docker compose version`.
+///
+/// Returns `"unknown"` when no version token can be parsed.
+pub(crate) fn parse_command_version(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    for token in text.split_whitespace() {
+        let cleaned: String = token
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.' || *c == 'v')
+            .collect();
+        let trimmed = cleaned.trim_start_matches('v');
+        if !trimmed.is_empty()
+            && trimmed
+                .split('.')
+                .all(|part| !part.is_empty() && part.chars().all(char::is_numeric))
+        {
+            return format!("v{trimmed}");
+        }
+    }
+    "unknown".to_string()
+}
+
 /// Outcome of a single doctor check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -145,7 +168,7 @@ pub fn doctor_command(config: &Config, json: bool) -> Result<ExitCode, CliError>
 }
 
 fn run_checks(config: &Config) -> Vec<CheckResult> {
-    let mut checks = vec![check_config(config)];
+    let mut checks = vec![check_config(config), check_config_keys(config)];
     if config.target == "local" {
         checks.push(check_docker_cli());
         checks.push(check_compose());
@@ -161,6 +184,7 @@ fn run_checks(config: &Config) -> Vec<CheckResult> {
         ));
     }
     checks.push(check_reports_dir(&config.reports_dir));
+    checks.push(check_reports_dir_deep(&config.reports_dir));
     checks
 }
 
@@ -174,10 +198,39 @@ fn check_config(config: &Config) -> CheckResult {
     )
 }
 
+/// Report significant optional config keys that are unset, so an operator can
+/// see what is running on defaults. This is advisory: unset optional keys use
+/// documented defaults and do not fail doctor.
+fn check_config_keys(config: &Config) -> CheckResult {
+    let mut missing = Vec::new();
+    if config.fault_api_token.is_none() {
+        missing.push("fault_api_token (RENZU_FAULT_API_TOKEN)");
+    }
+    if config.grafana_user.is_none() {
+        missing.push("grafana_user (RENZU_GRAFANA_USER)");
+    }
+    if config.grafana_password.is_none() {
+        missing.push("grafana_password (RENZU_GRAFANA_PASSWORD)");
+    }
+    if missing.is_empty() {
+        return CheckResult::ok("config keys", "all significant optional keys configured");
+    }
+    CheckResult::skip(
+        "config keys",
+        format!(
+            "optional keys unset (using defaults): {}",
+            missing.join(", ")
+        ),
+    )
+}
+
 fn check_docker_cli() -> CheckResult {
     const FIX: &str = "install Docker Engine with Compose V2, then re-run doctor";
     match Command::new("docker").arg("--version").output() {
-        Ok(output) if output.status.success() => CheckResult::ok("docker", "CLI available"),
+        Ok(output) if output.status.success() => {
+            let version = parse_command_version(&output.stdout);
+            CheckResult::ok("docker", format!("CLI available ({version})"))
+        }
         Ok(_) => CheckResult::fail("docker", "docker --version exited unsuccessfully", FIX),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             CheckResult::fail("docker", "docker CLI not found", FIX)
@@ -193,7 +246,10 @@ fn check_docker_cli() -> CheckResult {
 fn check_compose() -> CheckResult {
     const FIX: &str = "install the Docker Compose V2 plugin, then re-run doctor";
     match Command::new("docker").args(["compose", "version"]).output() {
-        Ok(output) if output.status.success() => CheckResult::ok("compose", "Compose V2 available"),
+        Ok(output) if output.status.success() => {
+            let version = parse_command_version(&output.stdout);
+            CheckResult::ok("compose", format!("Compose V2 available ({version})"))
+        }
         Ok(_) => CheckResult::fail(
             "compose",
             "docker compose version exited unsuccessfully",
@@ -241,8 +297,94 @@ fn check_port(port: u16) -> CheckResult {
             drop(listener);
             CheckResult::ok(name, "available on 127.0.0.1")
         }
-        Err(err) => CheckResult::fail(name, format!("unavailable on 127.0.0.1: {err}"), FIX),
+        Err(err) => {
+            let detail = format!("unavailable on 127.0.0.1: {err}{}", port_owner_detail(port));
+            CheckResult::fail(name, detail, FIX)
+        }
     }
+}
+
+/// Return a human-readable suffix identifying the process owning `port`, when
+/// discoverable through /proc on Linux. Empty when ownership cannot be
+/// determined (including non-Linux platforms).
+fn port_owner_detail(port: u16) -> String {
+    let inodes: Vec<u64> = tcp_listen_inodes(port)
+        .ok()
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .collect();
+    if let Some(&first) = inodes.first() {
+        if let Some((pid, cmd)) = pid_for_inode(first) {
+            return format!(" (owned by pid {pid}: {cmd})");
+        }
+        return format!(" (owned by socket inode {first}, process not identifiable)");
+    }
+    String::new()
+}
+
+/// Parse /proc/net/tcp and /proc/net/tcp6 for LISTEN sockets bound to `port`,
+/// returning their socket inodes.
+fn tcp_listen_inodes(port: u16) -> io::Result<Vec<Vec<u64>>> {
+    let hex_port = format!("{:04X}", port);
+    let mut result = Vec::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let mut inodes = Vec::new();
+        if let Ok(contents) = std::fs::read_to_string(file) {
+            for line in contents.lines().skip(1) {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                if fields.len() < 10 {
+                    continue;
+                }
+                let local = fields[1];
+                let state = fields[3];
+                let inode = fields[9];
+                if let Some((_addr, port_hex)) = local.rsplit_once(':') {
+                    if port_hex.eq_ignore_ascii_case(&hex_port) && state == "0A" {
+                        if let Ok(inode) = inode.parse::<u64>() {
+                            inodes.push(inode);
+                        }
+                    }
+                }
+            }
+        }
+        result.push(inodes);
+    }
+    Ok(result)
+}
+
+/// Find the process that owns socket `inode` by scanning /proc/*/fd/*.
+///
+/// Returns the PID and first word of the command line when a file descriptor
+/// points to `socket:[inode]`.
+fn pid_for_inode(inode: u64) -> Option<(u32, String)> {
+    let target = format!("socket:[{inode}]");
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let pid_str = file_name.to_string_lossy();
+        let Ok(pid): Result<u32, _> = pid_str.parse() else {
+            continue;
+        };
+        let fd_dir = format!("/proc/{pid}/fd");
+        let Ok(fd_entries) = std::fs::read_dir(&fd_dir) else {
+            continue;
+        };
+        for fd_entry in fd_entries.flatten() {
+            if let Ok(link) = std::fs::read_link(fd_entry.path()) {
+                if link.to_string_lossy() == target {
+                    let cmd = std::fs::read_to_string(format!("/proc/{pid}/cmdline"))
+                        .ok()
+                        .and_then(|c| c.split('\0').next().map(|s| s.to_string()))
+                        .unwrap_or_else(|| format!("pid {pid}"));
+                    return Some((pid, cmd));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Probe the reports directory without leaving files behind.
@@ -291,6 +433,36 @@ fn check_reports_dir(reports_dir: &str) -> CheckResult {
         Err(err) => CheckResult::fail(
             "reports_dir",
             format!("{} is not writable: {err}", target.display()),
+            FIX,
+        ),
+    }
+}
+
+/// Deeper writability check for an existing reports directory: create and
+/// remove a probe subdirectory inside it, confirming the directory accepts new
+/// entries (not just the parent being writable).
+fn check_reports_dir_deep(reports_dir: &str) -> CheckResult {
+    const FIX: &str =
+        "fix permissions on the reports directory or choose a writable path via RENZU_REPORTS_DIR";
+    let path = Path::new(reports_dir);
+    if !path.exists() || !path.is_dir() {
+        return CheckResult::skip(
+            "reports_dir deep",
+            "reports directory does not exist yet; shallow writability check applies",
+        );
+    }
+    let probe = path.join(format!(".renzu-doctor-deep-{}", std::process::id()));
+    match std::fs::create_dir(&probe) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir(&probe);
+            CheckResult::ok(
+                "reports_dir deep",
+                format!("{} accepts new entries", path.display()),
+            )
+        }
+        Err(err) => CheckResult::fail(
+            "reports_dir deep",
+            format!("{} cannot accept new entries: {err}", path.display()),
             FIX,
         ),
     }
@@ -377,5 +549,95 @@ mod tests {
         assert_eq!(result.status, CheckStatus::Fail);
         assert!(result.detail.contains("not a directory"));
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn parse_command_version_extracts_dotted_version() {
+        assert_eq!(
+            parse_command_version(b"Docker version 27.0.0, build fb31561155"),
+            "v27.0.0"
+        );
+        assert_eq!(
+            parse_command_version(b"Docker Compose version v2.27.0"),
+            "v2.27.0"
+        );
+        assert_eq!(
+            parse_command_version(b"some random output without version"),
+            "unknown"
+        );
+        assert_eq!(parse_command_version(b""), "unknown");
+    }
+
+    #[test]
+    fn check_config_keys_reports_unset_optional_keys() {
+        let mut all_set = base_test_config();
+        all_set.fault_api_token = Some("tok".to_string());
+        all_set.grafana_user = Some("admin".to_string());
+        all_set.grafana_password = Some("pass".to_string());
+        let result = check_config_keys(&all_set);
+        assert_eq!(result.status, CheckStatus::Ok);
+        assert!(result
+            .detail
+            .contains("all significant optional keys configured"));
+
+        let mut missing_token = base_test_config();
+        missing_token.fault_api_token = None;
+        missing_token.grafana_user = Some("admin".to_string());
+        missing_token.grafana_password = Some("pass".to_string());
+        let result = check_config_keys(&missing_token);
+        assert_eq!(result.status, CheckStatus::Skip);
+        assert!(result.detail.contains("fault_api_token"));
+
+        let mut missing_all = base_test_config();
+        missing_all.fault_api_token = None;
+        missing_all.grafana_user = None;
+        missing_all.grafana_password = None;
+        let result = check_config_keys(&missing_all);
+        assert_eq!(result.status, CheckStatus::Skip);
+        assert!(result.detail.contains("fault_api_token"));
+        assert!(result.detail.contains("grafana_user"));
+        assert!(result.detail.contains("grafana_password"));
+    }
+
+    #[test]
+    fn check_reports_dir_deep_accepts_writable_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "renzu-doctor-deep-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp reports dir");
+        let result = check_reports_dir_deep(dir.to_str().expect("utf8 temp path"));
+        assert_eq!(result.status, CheckStatus::Ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_reports_dir_deep_skips_missing_dir() {
+        let missing = std::env::temp_dir().join(format!(
+            "renzu-doctor-deep-missing-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let result = check_reports_dir_deep(missing.to_str().expect("utf8 temp path"));
+        assert_eq!(result.status, CheckStatus::Skip);
+    }
+
+    fn base_test_config() -> Config {
+        Config {
+            compose_file: None,
+            fault_api_token: None,
+            fault_ttl_seconds: Some(300),
+            target: "local".to_string(),
+            kustomize_dir: None,
+            registry: "ghcr.io/mavomen".to_string(),
+            tempo_url: "http://127.0.0.1:3200".to_string(),
+            grafana_url: "http://127.0.0.1:3000".to_string(),
+            grafana_user: None,
+            grafana_password: None,
+            reports_dir: "./reports".to_string(),
+            environment: "local".to_string(),
+            log_level: "info".to_string(),
+        }
     }
 }
