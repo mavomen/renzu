@@ -1513,3 +1513,91 @@ fn verify_non_local_target_exits_two() {
         output.stdout
     );
 }
+
+#[test]
+fn output_invalid_value_exits_two() {
+    let output = renzu()
+        .args(["doctor", "--output", "bogus"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "invalid --output value should exit 2, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "stdout must be empty on usage error: {:?}",
+        output.stdout
+    );
+}
+
+#[test]
+fn output_text_overrides_json_flag() {
+    let output = renzu()
+        .args(["doctor", "--output", "text", "--json"])
+        .output()
+        .expect("execute renzu");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.is_empty(),
+        "doctor --output text --json should print text: {stdout}"
+    );
+    assert!(
+        stdout.contains("[ok]") || stdout.contains("[fail]"),
+        "doctor text output missing check labels: {stdout}"
+    );
+    assert!(
+        !stdout.trim_start().starts_with('{'),
+        "doctor --output text must not emit JSON: {stdout}"
+    );
+}
+
+#[test]
+fn output_json_for_doctor() {
+    let output = renzu()
+        .args(["doctor", "--output", "json"])
+        .output()
+        .expect("execute renzu");
+    assert!(
+        output.stderr.is_empty(),
+        "doctor --output json failure must not write to stderr: {:?}",
+        output.stderr
+    );
+    assert!(
+        !output.stdout.is_empty(),
+        "doctor --output json should print a JSON envelope"
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid doctor JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["target"], "local");
+    assert!(value["ok"].is_boolean());
+    let checks = value["checks"].as_array().expect("checks array");
+    assert!(!checks.is_empty(), "doctor checks must be non-empty");
+}
+
+#[test]
+fn output_json_for_verify() {
+    let output = renzu()
+        .args(["verify", "--output", "json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "verify --output json should exit 1 (stack down), stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid verify JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["target"], "local");
+    assert_eq!(value["ok"], false);
+    let checks = value["checks"].as_array().expect("checks array");
+    assert!(
+        checks.len() >= 4,
+        "verify checks must include stack_health, trace_reachability, log_trace_correlation, metrics_report_sanity: {checks:?}"
+    );
+}

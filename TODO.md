@@ -145,9 +145,9 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-04 (report schema/metadata stability).
   - Acceptance criteria: users can locate runs without manual file spelunking; list output is stable/machine-readable; any prune/filter is opt-in and tested; no silent deletion.
 
-- [ ] **A-19: Machine-readable output. [PROPOSED] [PLANNED]**
+- [ ] **A-19: Machine-readable output. [PROPOSED] [IN_PROGRESS]**
   - Goal: `--output json|text` for `status`, `report`, `compare`, `diagnose`, `verify`, and `doctor`.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, command modules for `status/report/compare/diagnose/verify/doctor`, `apps/renzu/tests/cli.rs`, `README.md`, `docs/` contract notes.
+  - Files to touch: `apps/renzu/src/lib.rs` (the CLI lives here; there is no `cli.rs` or `main.rs` subcommand split), `apps/renzu/tests/cli.rs`, `README.md`, `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`.
   - Dependencies: A-04 (schema/exit codes); A-02/A-08 for those command surfaces.
   - Acceptance criteria: documented schema/exit codes; snapshot/golden-style tests for JSON and text; stdout/stderr separation defined.
 
