@@ -48,7 +48,7 @@ pub struct VerifyOutput {
 }
 
 impl CheckResult {
-    fn ok(name: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub(crate) fn ok(name: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             status: CheckStatus::Ok,
@@ -57,7 +57,11 @@ impl CheckResult {
         }
     }
 
-    fn fail(name: impl Into<String>, detail: impl Into<String>, fix: impl Into<String>) -> Self {
+    pub(crate) fn fail(
+        name: impl Into<String>,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             status: CheckStatus::Fail,
@@ -623,7 +627,7 @@ fn prometheus_has_positive_result(body: &str) -> bool {
     false
 }
 
-fn http_get(client: &Client, url: &str) -> Result<(u16, String), String> {
+pub(crate) fn http_get(client: &Client, url: &str) -> Result<(u16, String), String> {
     let resp = client
         .get(url)
         .send()
@@ -635,7 +639,7 @@ fn http_get(client: &Client, url: &str) -> Result<(u16, String), String> {
     Ok((status, body))
 }
 
-fn probe_id(prefix: &str) -> String {
+pub(crate) fn probe_id(prefix: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -643,12 +647,12 @@ fn probe_id(prefix: &str) -> String {
     format!("{prefix}-{}-{nanos}", std::process::id())
 }
 
-fn extract_json_string(body: &str, key: &str) -> Option<String> {
+pub(crate) fn extract_json_string(body: &str, key: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value.get(key)?.as_str().map(str::to_string)
 }
 
-fn is_hex_id(value: &str, len: usize) -> bool {
+pub(crate) fn is_hex_id(value: &str, len: usize) -> bool {
     value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

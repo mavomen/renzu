@@ -79,6 +79,7 @@ Run IDs are `<scenario>-<epoch-ms>`.
 | `version` | package and schema version text | versioned JSON envelope |
 | `doctor` | deterministic check list with fixes | doctor-schema JSON envelope |
 | `verify` | deterministic check list with fixes | versioned verify JSON envelope |
+| `smoke` | deterministic check list with fixes | versioned smoke JSON envelope |
 
 The global `--output json|text` flag (A-19) is authoritative over any per-command
 `--json` flag: `--output json` forces JSON, `--output text` forces text, and when
@@ -129,6 +130,12 @@ error path and writes nothing to stderr.
 service has `service` and `health` (`healthy`, `running`, `unhealthy`, `stopped`,
 or `unknown`). `ok` is `true` only when every observed service is ready
 (`healthy` or `running`). Exit code 0 when all services are ready, 1 otherwise.
+
+`smoke --json` fields: `schema_version`, `target`, `ok`, and `checks`. Each check
+has `name`, `status` (`ok` or `fail`), `detail`, and `fix` (`null` unless the
+check failed). Check order is stable: `stack_readiness`, `traced_request`, then
+`metric_proof`. A failed check still produces a result envelope printed to stdout
+with exit code 1; it is not an error path and writes nothing to stderr.
 
 ### Configuration contract v1
 
@@ -194,7 +201,7 @@ change the exit-code table or the doctor-specific config rendering path above.
 
 ## Versioning policy
 
-- All five schema versions start at 1 and change only by maintainer decision.
+- All six schema versions start at 1 and change only by maintainer decision.
 - Backward-compatible additions keep the same version. Readers ignore unknown
   fields; new fields need serde defaults when read from older files. The config
   file rejects unknown fields, so a new config key is additive only when the

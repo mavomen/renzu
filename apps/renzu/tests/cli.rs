@@ -1601,3 +1601,108 @@ fn output_json_for_verify() {
         "verify checks must include stack_health, trace_reachability, log_trace_correlation, metrics_report_sanity: {checks:?}"
     );
 }
+
+#[test]
+fn smoke_subcommand_listed_in_help() {
+    let output = renzu().arg("--help").output().expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("smoke"),
+        "help output missing smoke subcommand: {stdout}"
+    );
+}
+
+#[test]
+fn smoke_checks_fail_when_stack_down() {
+    let output = renzu().arg("smoke").output().expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "smoke should exit 1 when stack is down, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("renzu smoke (target: local)\n"),
+        "unexpected smoke text output: {stdout}"
+    );
+    assert!(
+        stdout.contains("[fail] stack_readiness:"),
+        "stdout missing stack_readiness check: {stdout}"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "smoke failure must not write to stderr: {:?}",
+        output.stderr
+    );
+}
+
+#[test]
+fn smoke_json_output_has_versioned_envelope() {
+    let output = renzu()
+        .args(["smoke", "--json"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "smoke --json should exit 1 when stack is down, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "smoke --json failure must not write to stderr: {:?}",
+        output.stderr
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be valid smoke JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["target"], "local");
+    assert_eq!(value["ok"], false);
+    let checks = value["checks"].as_array().expect("checks array");
+    assert!(
+        checks.len() >= 3,
+        "smoke checks must include stack_readiness, traced_request, metric_proof: {checks:?}"
+    );
+    for check in checks {
+        assert!(check["name"].is_string(), "check missing name: {check:?}");
+        assert!(
+            check["status"].is_string(),
+            "check missing status: {check:?}"
+        );
+        assert!(
+            check["detail"].is_string(),
+            "check missing detail: {check:?}"
+        );
+        assert!(
+            check["fix"].is_null() || check["fix"].is_string(),
+            "check fix must be null or string: {check:?}"
+        );
+    }
+}
+
+#[test]
+fn smoke_non_local_target_exits_two() {
+    let output = renzu()
+        .env("RENZU_TARGET", "k8s")
+        .arg("smoke")
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "smoke with non-local target should exit 2, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("supports only the local target"),
+        "stderr missing target guidance: {stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "stdout must be empty on usage error: {:?}",
+        output.stdout
+    );
+}

@@ -151,7 +151,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-04 (schema/exit codes); A-02/A-08 for those command surfaces.
   - Acceptance criteria: documented schema/exit codes; snapshot/golden-style tests for JSON and text; stdout/stderr separation defined.
 
-- [ ] **A-20: `renzu smoke`. [PROPOSED] [PLANNED]**
+- [ ] **A-20: `renzu smoke`. [PROPOSED] [IN_PROGRESS]**
   - Goal: fast confidence check (stack ready plus one traced request plus one metric/log proof).
   - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/src/` (new smoke module), `apps/renzu/tests/cli.rs`, `README.md`.
   - Dependencies: A-02 (shares proof primitives), A-04/A-19 (output/exit contract).
