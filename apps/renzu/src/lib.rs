@@ -20,6 +20,7 @@ mod report;
 mod scenarios;
 mod sli;
 mod slo;
+mod smoke;
 mod target;
 pub mod telemetry;
 mod verify;
@@ -310,6 +311,12 @@ enum Command {
     },
     /// Run end-to-end observability proofs against the local stack.
     Verify {
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Run a fast confidence check (stack + one traced request + one metric proof).
+    Smoke {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value = "false")]
         json: bool,
@@ -906,6 +913,9 @@ fn dispatch(command: Command, output: Option<OutputFormat>, config: &config::Con
         }
         Command::Verify { json } => {
             run_or_report(move || verify::verify_command(config, effective_json(output, json)))
+        }
+        Command::Smoke { json } => {
+            run_or_report(move || smoke::smoke_command(config, effective_json(output, json)))
         }
         Command::Version { json } => run_or_report(move || version_command(json)),
         Command::Config { subcommand } => match subcommand {
