@@ -121,11 +121,11 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Acceptance criteria: stable text/JSON output; tested; no panic when build metadata absent. Used the A-04 per-command `--json` pattern; no global `--output` (A-19).
   - Verification evidence (2026-12-17): `cargo fmt --all -- --check` passed; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed (35 CLI integration tests, all unit and E2E-crate tests; 0 failed). Squashed to `56e3f9b` and merged `--no-ff` to local `develop` as `dab89d2`; not pushed. Maintainer confirmed `DONE` 2026-12-18.
 
-- [ ] **A-15: `renzu doctor` prerequisite detail. [PROPOSED] [PLANNED]**
+- [ ] **A-15: `renzu doctor` prerequisite detail. [PROPOSED] [IN_PROGRESS]**
   - Goal: extend A-08 with Docker/Compose versions, port collisions, missing `.env`/config keys, and writable `reports/` checks.
-  - Files to touch: `apps/renzu/src/` (doctor module), `apps/renzu/src/config.rs`, `apps/renzu/tests/cli.rs`, `docs/runbooks/troubleshooting.md`.
-  - Dependencies: A-08, A-07.
-  - Acceptance criteria: each failure includes a concrete fix; version/collision/missing-key checks are covered by tests where practical.
+  - Files to touch: `apps/renzu/src/doctor.rs`, `apps/renzu/tests/cli.rs` (indirectly via existing doctor tests), `docs/runbooks/troubleshooting.md`, `docs/FEATURES.md`, `TODO.md`. Did not modify `config.rs` — reads resolved `Config` fields only.
+  - Dependencies: A-08, A-07 — all merged.
+  - Acceptance criteria: each failure includes a concrete fix; version/collision/missing-key checks are covered by tests where practical. Doctor output schema unchanged (v1).
 
 - [ ] **A-16: `renzu init`. [PROPOSED] [PLANNED]**
   - Goal: generate `.env`/config skeleton safely (no overwrite unless `--force`), with local-only defaults and secret-handling guidance.
