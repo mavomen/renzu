@@ -58,17 +58,44 @@ Open Grafana at `http://127.0.0.1:3000` using the credentials in `.env`
 
 ## 4. Run the incident walkthrough (optional)
 
+Run the baseline and faulted workloads against `/ready`, the endpoint where the
+database-latency fault is injected. The default load-test target (`/health`)
+does not inject latency, so the `--url` flag is required:
+
 ```bash
 cargo run -p renzu -- load-test --scenario baseline \
   --url http://127.0.0.1:8080/ready --duration 10 --rate 20
+# -> run id: baseline-<timestamp>
+
 cargo run -p renzu -- load-test --scenario db-latency \
   --url http://127.0.0.1:8080/ready --duration 10 --rate 20
+# -> run id: db-latency-<timestamp>
+
 cargo run -p renzu -- compare <baseline-run-id> <db-latency-run-id>
 cargo run -p renzu -- diagnose <db-latency-run-id>
 ```
 
 See [investigate-incident.md](investigate-incident.md) for the full
 marker-by-marker walkthrough, including fault-token setup and cleanup checks.
+
+For a fast confidence check before running load tests, use `renzu smoke`:
+
+```bash
+cargo run -p renzu -- smoke
+```
+
+It checks stack readiness, sends one traced request, and probes Prometheus for
+a request metric — a bounded subset of `renzu verify`. Print JSON with
+`--json`. If smoke fails, fix the reported issue before running load tests.
+
+The same baseline → fault → compare → diagnose → report flow is available as
+one scripted command:
+
+```bash
+./scripts/demo.sh
+```
+
+See `scripts/demo.sh` for the full flow and expected markers.
 
 ## 5. Tear down
 

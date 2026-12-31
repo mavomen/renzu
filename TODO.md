@@ -62,7 +62,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-04, A-14 (version output), A-13 (checklist) recommended; explicit maintainer approval required for any publish/tag/release action.
   - Acceptance criteria: a clean machine can install/run the documented quickstart from released artifacts; checksums generated; workflow pinned and documented; no version/tag bump performed without approval.
 
-- [ ] **A-06: Docs for the real user path. [PROPOSED] [PLANNED]**
+- [ ] **A-06: Docs for the real user path. [PROPOSED] [IN_PROGRESS]**
   - Goal: 5-minute quickstart, "investigate an incident", troubleshooting, and "what this is / is not".
   - Files to touch: `README.md`, `docs/runbooks/quickstart.md`, `docs/runbooks/investigate-incident.md`, `docs/runbooks/troubleshooting.md` (coordinate with A-25), `docs/LIMITATIONS.md`.
   - Dependencies: A-01, A-03, A-09/A-24 (known-good demo path) for accuracy.
