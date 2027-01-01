@@ -5,7 +5,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 ## Current reality (2027-01-01)
 
 - P0-01 through P0-09 are complete on `develop` (squashed `553c962`, merge `8e44e2a`); `v0.0.0` tag exists on `origin` (`c8d29d3`). Do not create/publish releases or bump versions without explicit maintainer approval.
-- Status reconciliation (2027-01-01): `develop` was clean at `d2dc24f`, up to date with `origin/develop`. On branch `feat/cli-ux-golden-tests`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all pass (319 tests: gateway 23+27, orders 12+3, renzu 166+74+13, e2e 1). A-02, A-06, A-15, A-16, A-18, A-19, A-20, A-21, and A-28 are implemented, documented, and verified; proposed `DONE` pending maintainer confirmation. A-24 is implemented but its E2E demonstration is blocked by the host Docker registry mirrors (see A-24); it remains `IN_PROGRESS`.
+- Status reconciliation (2027-01-01, updated 2027-01-02): `feat/cli-ux-golden-tests` was merged into `develop`/`origin/develop` as `659a174`. On branch `fix/demo-report-subcommand`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all pass (319 tests: gateway 23+27, orders 12+3, renzu 166+74+13, e2e 1), and `./scripts/demo.sh` passed end-to-end. A-02, A-06, A-15, A-16, A-18, A-19, A-20, A-21, A-24, and A-28 are implemented, documented, and verified; proposed `DONE` pending maintainer confirmation.
 - A-04 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop` as `fbffdf4`.
 - A-14 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop` as `dab89d2`.
 - A-07 is `DONE` (maintainer confirmed 2026-12-18), merged to local `develop`/`origin/develop` as `aa7f462`.
@@ -18,7 +18,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 
 ## Next action (maintainer approval required)
 
-- Only one task may be `IN_PROGRESS` at a time. A-24 is currently the sole `IN_PROGRESS` task (implementation complete; E2E blocked by the host Docker registry mirrors — see A-24 status note). Proposed one-line TODO: approve fixing the host Docker registry mirrors in `/etc/docker/daemon.json` so `./scripts/demo.sh` can complete A-24's E2E verification, then consider A-29 (sample report fixtures).
+- No task is currently `IN_PROGRESS` (A-24 E2E passed and is proposed `DONE`). Proposed one-line TODO: start A-29 (sample report fixtures) upon maintainer approval.
 
 ## Maintainer-confirmed DONE
 
@@ -184,12 +184,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-07 (input validation patterns) recommended.
   - Acceptance criteria: fails fast before side effects; unknown/unsafe values rejected; no arbitrary shell execution; tests cover invalid input paths.
 
-- [ ] **A-24: Known-good demo script. [PROPOSED] [IN_PROGRESS — sole active task; implementation complete, manual E2E pending]**
+- [x] **A-24: Known-good demo script. [PROPOSED] [DONE — proposed 2027-01-02; pending maintainer confirmation]**
   - Goal: `scripts/demo.sh` runs baseline → fault → compare → diagnose → report flow with stable output markers.
-  - Files to touch: `scripts/demo.sh` (new), `README.md`, `docs/FEATURES.md`, `TODO.md`. Not wired into `scripts/ci-local.sh` (owns its own up/down lifecycle; E2E incident journey covers CI automation).
+  - Files touched: `scripts/demo.sh` (new), `compose.yaml` (gateway database URL interpolation), `README.md`, `docs/FEATURES.md`, `TODO.md`. Not wired into `scripts/ci-local.sh` (owns its own up/down lifecycle; E2E incident journey covers CI automation).
   - Dependencies: A-03, A-04, A-09, A-10 — all merged.
   - Acceptance criteria: clean checkout can run without reading source; markers include `run id:` lines, p95 delta >= 150 ms, positive compare delta, `completion: Complete` reports, fault cleanup verified, stack torn down on exit.
-  - Status note (2027-01-01): `scripts/demo.sh` is complete with all required markers and cleanup, and is referenced by README. E2E execution was attempted and failed at `renzu up` before any project assertions ran: the host Docker daemon's `registry-mirrors` (`https://dockerhub.ir`, `https://mirror.gcr.io`) returned HTTP 522 and 403 respectively for `prom/alertmanager:v0.27.0` and `gcr.io/cadvisor/cadvisor:v0.50.0`. Direct Docker Hub manifest access returns 200, so the blocker is the host mirror configuration, not project code. Fixing `/etc/docker/daemon.json` requires maintainer approval (system configuration); rerun `./scripts/demo.sh` after the mirror fix.
+  - Verification evidence (2027-01-02): full `./scripts/demo.sh` E2E passed on `fix/demo-report-subcommand` (branch from `develop` at `659a174`) after approved host changes: removed broken `registry-mirrors` from `/etc/docker/daemon.json` and restarted Docker; temporarily stopped host `postgresql.service` to free `127.0.0.1:5432` and restored it afterward. Three real defects were fixed during E2E: `scripts/demo.sh` called the pre-A-18 `renzu report <id>` instead of `report show <id>`; its `completion: Complete` grep assumed single-space spacing while `report::render_text` aligns columns; and `compose.yaml` hardcoded `postgres://renzu:renzu@postgres:5432/renzu` for the gateway while postgres used `${RENZU_DB_USER}`/`${RENZU_DB_PASSWORD}` from `.env`. Final run: pre-fault `/ready` 3.2 ms, baseline p95 5.2 ms, faulted p95 206.7 ms, delta 201.5 ms, positive compare delta, diagnose hypotheses, both reports Complete, `/ready` restored to 1.8 ms, `PASS: demo complete`, stack torn down (no containers left). `bash -n scripts/demo.sh`, `docker compose config --quiet`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass.
 
 - [ ] **A-25: Troubleshooting runbook. [PROPOSED] [PLANNED]**
   - Goal: symptom -> check -> fix for ports, missing env, collector down, no traces, Loki labels, stale volumes, permission issues.
