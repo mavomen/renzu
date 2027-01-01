@@ -733,4 +733,118 @@ mod tests {
             assert!(text.contains(marker), "text missing {marker:?}: {text}");
         }
     }
+
+    fn example_reports_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/reports")
+    }
+
+    #[test]
+    fn checked_in_report_fixtures_are_schema_v1_and_readable() {
+        let fixtures = [
+            (
+                "baseline-complete.v1.json",
+                "baseline-1700000000000",
+                "baseline",
+                CompletionStatus::Complete,
+            ),
+            (
+                "db-latency-complete.v1.json",
+                "db-latency-1700000030000",
+                "db-latency",
+                CompletionStatus::Complete,
+            ),
+            (
+                "interrupted-incomplete.v1.json",
+                "db-latency-1700000060000",
+                "db-latency",
+                CompletionStatus::Incomplete,
+            ),
+        ];
+
+        for (file, run_id, scenario, expected_status) in fixtures {
+            let path = example_reports_dir().join(file);
+            let json = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
+            let report: RunReport = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("parse fixture {}: {e}", path.display()));
+
+            assert_eq!(report.schema_version, REPORT_SCHEMA_VERSION, "{file}");
+            assert_eq!(report.run_id, run_id, "{file}");
+            assert_eq!(report.scenario, scenario, "{file}");
+            assert_eq!(report.completion_status, expected_status, "{file}");
+            assert!(!report.start_time.is_empty(), "{file}");
+            assert!(report.duration_secs > 0, "{file}");
+            assert!(!report.workload.url.is_empty(), "{file}");
+
+            if expected_status == CompletionStatus::Incomplete {
+                assert!(
+                    !report.warnings.is_empty(),
+                    "{file}: incomplete fixture must carry warnings"
+                );
+            }
+
+            // The real reader must accept the file when named <run_id>.json.
+            with_temp_reports_dir(|config| {
+                fs::write(
+                    std::path::Path::new(&config.reports_dir).join(format!("{run_id}.json")),
+                    &json,
+                )
+                .expect("copy fixture into temp reports dir");
+                let read_back =
+                    read_report(run_id, config).unwrap_or_else(|e| panic!("read {file}: {e}"));
+                assert_eq!(read_back.schema_version, REPORT_SCHEMA_VERSION, "{file}");
+                assert_eq!(read_back.run_id, run_id, "{file}");
+                assert_eq!(read_back.completion_status, expected_status, "{file}");
+            });
+
+            let text = render_text(&report);
+            assert!(text.contains(run_id), "{file}: text missing run id");
+            assert!(
+                text.contains("schema version:    1"),
+                "{file}: text missing schema version"
+            );
+        }
+    }
+
+    #[test]
+    fn checked_in_report_fixtures_are_anonymized() {
+        let dir = example_reports_dir();
+        for entry in fs::read_dir(&dir).expect("read examples/reports dir") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let lower = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+                .to_lowercase();
+            for forbidden in [
+                "password",
+                "secret",
+                "token",
+                "bearer ",
+                "authorization",
+                "/home/",
+                "/mnt/",
+                "@",
+            ] {
+                assert!(
+                    !lower.contains(forbidden),
+                    "fixture {} contains forbidden marker {forbidden:?}",
+                    path.display()
+                );
+            }
+            // Only loopback/local-default URLs are expected.
+            assert!(
+                !lower.contains("http://") || lower.contains("http://127.0.0.1"),
+                "fixture {} contains non-loopback http URL",
+                path.display()
+            );
+            assert!(
+                !lower.contains("https://"),
+                "fixture {} contains https URL (unexpected for synthetic local fixture)",
+                path.display()
+            );
+        }
+    }
 }
