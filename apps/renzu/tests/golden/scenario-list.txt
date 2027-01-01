@@ -1,0 +1,10 @@
+Available scenarios:
+  baseline             - Run with no faults injected (happy path). (none (baseline))
+  db-latency           - Inject latency into database calls. (database latency (200ms))
+  downstream-timeout   - Inject a timeout on downstream (orders) calls. (downstream timeout (5s))
+  controlled-error     - Return a controlled error from the gateway. (controlled error: simulated gateway error)
+  cascading-failure    - Chain database latency and downstream timeout. (cascading failure (db latency + downstream timeout))
+  otel-collector-down  - Make the telemetry collector unavailable (app still responds). (telemetry collector unavailable (app responds, export broken))
+  db-connection-failure - Break database connectivity (gateway degrades). (database connection failure (gateway degrades))
+  connection-pool-exhaustion - Connection-pool exhaustion cascade: database connections fail first, then latency as the pool recovers unevenly. (cascading failure (db latency + downstream timeout))
+  web-shop             - Realistic read-heavy workload against gateway and orders with cascading faults. (cascading failure (db latency + downstream timeout))

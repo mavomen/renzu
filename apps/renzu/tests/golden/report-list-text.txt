@@ -1,0 +1,3 @@
+RUN ID                        SCENARIO   DURATION  REQUESTS     P95 MS   COMPLETION
+baseline-golden              baseline   10        100/100      12.0    Complete
+db-latency-golden            db-latency 10        100/100      222.0   Complete

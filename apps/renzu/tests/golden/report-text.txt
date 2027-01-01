@@ -1,0 +1,12 @@
+Report for run baseline-golden
+  schema version:    1
+  scenario:          baseline
+  completion:        Complete
+  duration:          10s
+  requests:          100 total, 100 successful, 0 failed
+  throughput:        10.00 req/s
+  latency p50:       5.00 ms
+  latency p95:       12.00 ms
+  latency p99:       18.00 ms
+  telemetry refs:    0
+  warnings:          0

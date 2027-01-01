@@ -1,0 +1,4 @@
+error: invalid value 'bogus' for '--output <FORMAT>'
+  [possible values: text, json]
+
+For more information, try '--help'.

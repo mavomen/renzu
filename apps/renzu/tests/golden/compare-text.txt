@@ -1,0 +1,20 @@
+Performance comparison
+======================
+
+Run A: baseline-golden (baseline)
+Run B: db-latency-golden (db-latency)
+
+WARNING: incompatible runs — scenario differs: baseline vs db-latency
+
+Metric                 Run A     Run B     Abs delta  % delta
+------------------------------------------------------------
+Throughput (req/s)        10.00    10.00       0.00    0.00%
+Total requests              100      100          0    0.00%
+Successful                  100      100          0    0.00%
+Failed                        0        0          0      n/a
+Latency min (ms)           1.00   200.00    +199.00 +19900.00%
+Latency max (ms)          20.00   230.00    +210.00 +1050.00%
+Latency mean (ms)          5.00   212.00    +207.00 +4140.00%
+Latency p50 (ms)           5.00   210.00    +205.00 +4100.00%
+Latency p95 (ms)          12.00   222.00    +210.00 +1750.00%
+Latency p99 (ms)          18.00   228.00    +210.00 +1166.67%
