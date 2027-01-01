@@ -1,6 +1,7 @@
 use renzu::run;
 use std::collections::HashSet;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -759,6 +760,14 @@ fn write_report_fixture(
 fn renzu_with_reports(dir: &Path) -> std::process::Command {
     let mut command = renzu();
     command.env("RENZU_REPORTS_DIR", dir);
+    command
+}
+
+/// Run `renzu` with the current directory set to `dir`, so that `renzu init`
+/// creates files in an isolated location rather than the workspace root.
+fn renzu_in_dir(dir: &Path) -> std::process::Command {
+    let mut command = renzu();
+    command.current_dir(dir);
     command
 }
 
@@ -1886,4 +1895,154 @@ fn completions_unknown_shell_exits_two() {
         "stdout must be empty on usage error: {:?}",
         output.stdout
     );
+}
+
+#[test]
+fn init_creates_config_and_env() {
+    let dir = temp_init_dir();
+    let output = renzu_in_dir(&dir)
+        .args(["init"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("created"), "stdout: {stdout}");
+    assert!(stdout.contains("renzu.json"), "stdout: {stdout}");
+    assert!(stdout.contains(".env"), "stdout: {stdout}");
+    assert!(dir.join("renzu.json").exists(), "config file not created");
+    assert!(dir.join(".env").exists(), "env file not created");
+    let env_mode = dir
+        .join(".env")
+        .metadata()
+        .expect("env metadata")
+        .permissions()
+        .mode();
+    assert_eq!(env_mode & 0o777, 0o600, ".env must be mode 0600");
+    let config_text = fs::read_to_string(dir.join("renzu.json")).expect("read config");
+    let config: serde_json::Value =
+        serde_json::from_str(&config_text).expect("config is valid JSON");
+    assert_eq!(config["schema_version"], 1);
+    assert_eq!(config["target"], "local");
+    cleanup_init_dir(&dir);
+}
+
+#[test]
+fn init_idempotent_skips_existing() {
+    let dir = temp_init_dir();
+    renzu_in_dir(&dir)
+        .args(["init"])
+        .output()
+        .expect("execute renzu");
+    let output = renzu_in_dir(&dir)
+        .args(["init"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("already exists"),
+        "second run should report existing files: {stdout}"
+    );
+    cleanup_init_dir(&dir);
+}
+
+#[test]
+fn init_force_overwrites() {
+    let dir = temp_init_dir();
+    renzu_in_dir(&dir)
+        .args(["init"])
+        .output()
+        .expect("execute renzu");
+    // Pre-write different content, then force-overwrite
+    fs::write(dir.join("renzu.json"), "old-config").expect("write old config");
+    fs::write(dir.join(".env"), "old-env").expect("write old env");
+    let output = renzu_in_dir(&dir)
+        .args(["init", "--force"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("created"), "stdout: {stdout}");
+    let config_text = fs::read_to_string(dir.join("renzu.json")).expect("read config");
+    assert_ne!(config_text, "old-config", "config should be overwritten");
+    let env_text = fs::read_to_string(dir.join(".env")).expect("read env");
+    assert_ne!(env_text, "old-env", "env should be overwritten");
+    cleanup_init_dir(&dir);
+}
+
+#[test]
+fn init_no_secrets_on_stdout() {
+    let dir = temp_init_dir();
+    let output = renzu_in_dir(&dir)
+        .args(["init"])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let env_text = fs::read_to_string(dir.join(".env")).expect("read env");
+    // Extract generated secret values from .env and verify none appear on
+    // stdout. Only values >= 16 chars are secrets (shorter values like
+    // "renzu.json" are not secrets).
+    for line in env_text.lines() {
+        if let Some((_key, value)) = line.split_once('=') {
+            let value = value.trim();
+            if value.len() >= 16 {
+                assert!(
+                    !stdout.contains(value),
+                    "secret value leaked to stdout: {value}"
+                );
+            }
+        }
+    }
+    cleanup_init_dir(&dir);
+}
+
+#[test]
+fn init_requires_writable_path() {
+    let dir = temp_init_dir();
+    let subdir = dir.join("a-directory");
+    fs::create_dir_all(&subdir).expect("create subdir");
+    let output = renzu_in_dir(&dir)
+        .args(["init", "--out", subdir.to_str().expect("utf8 path")])
+        .output()
+        .expect("execute renzu");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "config path that is a directory should exit 2, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    cleanup_init_dir(&dir);
+}
+
+fn temp_init_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "renzu-init-cli-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn cleanup_init_dir(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
 }
