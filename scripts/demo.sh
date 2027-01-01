@@ -201,11 +201,11 @@ echo "PASS: diagnose produced hypotheses"
 
 echo "==> demo: reporting both runs"
 for run_id in "$baseline_id" "$faulted_id"; do
-    report_output=$(cargo run -q -p renzu -- report "$run_id" 2>&1) || {
+    report_output=$(cargo run -q -p renzu -- report show "$run_id" 2>&1) || {
         printf '%s\n' "$report_output" >&2
-        fail "renzu report $run_id failed"
+        fail "renzu report show $run_id failed"
     }
-    if ! printf '%s\n' "$report_output" | grep -q 'completion: Complete'; then
+    if ! printf '%s\n' "$report_output" | grep -qE '^[[:space:]]*completion:[[:space:]]+Complete$'; then
         fail "report for $run_id is not marked Complete"
     fi
 done
