@@ -121,6 +121,16 @@ exits 1. Doctor checks are advisory: a free port can be taken before `renzu up`.
 The doctor schema is intentionally not added to `version --json`; it is reported
 by the doctor envelope itself.
 
+## Examples
+
+Checked-in synthetic schema-v1 report fixtures live under
+[`docs/examples/reports/`](../docs/examples/reports/) (see
+[`docs/examples/README.md`](../docs/examples/README.md)). They cover a completed
+baseline run, a completed faulted run with telemetry/SLO fields, and an
+interrupted incomplete run with warnings. They are anonymized (no secrets,
+credentials, real hostnames, or host-specific paths) and are asserted by tests
+to stay in sync with `REPORT_SCHEMA_VERSION` and `read_report`.
+
 `verify --json` fields: `schema_version`, `target`, `ok`, and `checks`. Each
 check has `name`, `status` (`ok` or `fail`), `detail`, and `fix` (`null` unless
 the check failed). Check order is stable: `stack_health`, `trace_reachability`,

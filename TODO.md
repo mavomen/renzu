@@ -18,7 +18,7 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
 
 ## Next action (maintainer approval required)
 
-- No task is currently `IN_PROGRESS` (A-24 E2E passed and is proposed `DONE`). Proposed one-line TODO: start A-29 (sample report fixtures) upon maintainer approval.
+- No task is currently `IN_PROGRESS` (A-24 and A-29 both passed and are proposed `DONE`). Proposed one-line TODO: maintainer confirms/merges A-24 and A-29, then decides which P0 task to tackle next.
 
 ## Maintainer-confirmed DONE
 
@@ -216,11 +216,12 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Acceptance criteria: UX regressions are visible in tests; snapshots are deterministic (normalize timestamps/IDs where needed).
   - Verification evidence (2027-01-01): 13 golden tests pass via `cargo test -p renzu --test golden`, asserting verbatim stdout/stderr and exit codes for `--help`, `report --help`, `scenario list`, unknown subcommand/argument/`--output`/config errors, unknown run id, and `report show`, `report list`, `compare` (text and `--json`), and `diagnose` text output. Test fixtures use fixed run IDs and timestamps; only the per-test temp directory is normalized to `<DIR>`. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass (319 tests, 0 failed).
 
-- [ ] **A-29: Sample report fixtures. [PROPOSED] [PLANNED]**
+- [x] **A-29: Sample report fixtures. [PROPOSED] [DONE — proposed 2027-01-02; pending maintainer confirmation]**
   - Goal: checked-in anonymized sample report JSON used by docs/tests.
-  - Files to touch: `docs/examples/` (sample report JSON + short read note as needed), `apps/renzu/tests/fixtures/` (or equivalent), schema/test references.
+  - Files touched: `docs/examples/README.md`, `docs/examples/reports/baseline-complete.v1.json`, `docs/examples/reports/db-latency-complete.v1.json`, `docs/examples/reports/interrupted-incomplete.v1.json`, `apps/renzu/src/report.rs` (tests), `docs/cli-report-contract.md`, `docs/FEATURES.md`, `TODO.md`.
   - Dependencies: A-04 (schema version/stability).
   - Acceptance criteria: fixtures are anonymized/redacted; schema/examples stay in sync with tests; no secrets or host-specific sensitive data.
+  - Verification evidence (2027-01-02): 3 synthetic schema-v1 fixtures added (complete baseline, complete db-latency with telemetry refs/SLO fields, incomplete interrupted with warnings/SLO fields omitted). New tests in `apps/renzu/src/report.rs` parse each fixture, assert `REPORT_SCHEMA_VERSION == 1` and expected status, read them through `report::read_report` from a temp `reports_dir`, and reject forbidden/host-specific markers. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass (321 tests: gateway 23+27, orders 12+3, renzu 168+74+13, e2e 1).
 
 ## Later phases (unchanged backlog, still proposed)
 
