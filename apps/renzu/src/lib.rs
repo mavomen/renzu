@@ -13,6 +13,7 @@ mod config;
 mod diagnose;
 mod doctor;
 mod grafana;
+mod init;
 mod loadgen;
 mod overhead;
 mod profile;
@@ -24,6 +25,8 @@ mod smoke;
 mod target;
 pub mod telemetry;
 mod verify;
+
+use crate::init::init_command;
 
 /// Current schema version for versioned CLI JSON output envelopes.
 ///
@@ -331,6 +334,15 @@ enum Command {
     Config {
         #[command(subcommand)]
         subcommand: config::ConfigCommand,
+    },
+    /// Initialize a local `.env`/config skeleton for the loopback workflow.
+    Init {
+        /// Path of the config skeleton to write (default: renzu.json).
+        #[arg(long, default_value = "renzu.json")]
+        out: PathBuf,
+        /// Overwrite existing `renzu.json` and `.env` files.
+        #[arg(long, default_value = "false")]
+        force: bool,
     },
     /// Generate shell completion scripts for bash, zsh, or fish.
     Completions {
@@ -774,6 +786,29 @@ where
         return run_or_report(|| version_command(json));
     }
 
+    // `renzu init` creates the config skeleton; it does not require a
+    // pre-existing or valid config file. Skip config loading so the command
+    // works from a clean directory.
+    if let Command::Init { out, force } = &cli.command {
+        let dummy = config::Config {
+            compose_file: None,
+            fault_api_token: None,
+            fault_ttl_seconds: None,
+            target: "local".to_string(),
+            kustomize_dir: None,
+            registry: "ghcr.io/mavomen".to_string(),
+            tempo_url: "http://127.0.0.1:3200".to_string(),
+            grafana_url: "http://127.0.0.1:3000".to_string(),
+            grafana_user: None,
+            grafana_password: None,
+            reports_dir: "./reports".to_string(),
+            environment: "local".to_string(),
+            log_level: "info".to_string(),
+        };
+        let out = out.clone();
+        return run_or_report(move || init_command(*force, Some(out), &dummy));
+    }
+
     // Load configuration at startup so validation errors surface immediately
     // for every command, before any handler runs. `--config` is a global flag
     // and takes precedence over RENZU_CONFIG_FILE; lifecycle `--target` takes
@@ -988,6 +1023,10 @@ fn dispatch(command: Command, output: Option<OutputFormat>, config: &config::Con
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "renzu", &mut std::io::stdout());
             ExitCode::from(0)
+        }
+        Command::Init { .. } => {
+            // Handled by the early return in `run()`; unreachable here.
+            unreachable!("init is dispatched before config loading")
         }
     }
 }

@@ -197,6 +197,7 @@ cargo run -p renzu -- smoke --json
 cargo run -p renzu -- completions bash
 cargo run -p renzu -- completions zsh
 cargo run -p renzu -- completions fish
+cargo run -p renzu -- init
 ```
 
 `renzu doctor` checks the resolved config, Docker CLI, Compose V2, Docker daemon,

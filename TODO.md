@@ -127,9 +127,9 @@ Maintainer-owned backlog. One task at a time. Do not mark a feature DONE on a pa
   - Dependencies: A-08, A-07 — all merged.
   - Acceptance criteria: each failure includes a concrete fix; version/collision/missing-key checks are covered by tests where practical. Doctor output schema unchanged (v1).
 
-- [ ] **A-16: `renzu init`. [PROPOSED] [PLANNED]**
+- [ ] **A-16: `renzu init`. [PROPOSED] [IN_PROGRESS]**
   - Goal: generate `.env`/config skeleton safely (no overwrite unless `--force`), with local-only defaults and secret-handling guidance.
-  - Files to touch: `apps/renzu/src/cli.rs`, `apps/renzu/src/main.rs`, `apps/renzu/src/` (new init module), `apps/renzu/tests/cli.rs`, `README.md`, `.env.example`.
+  - Files to touch: `apps/renzu/Cargo.toml`, `apps/renzu/src/lib.rs` (the CLI lives here; no `cli.rs`/`main.rs` split), `apps/renzu/src/init.rs` (new module), `apps/renzu/tests/cli.rs`, `README.md`. No new crate dependency beyond `rand` already used by `ensure_env_file`.
   - Dependencies: A-07 (config contract/defaults).
   - Acceptance criteria: idempotent; refuses to overwrite existing files without `--force`; never prints secrets; generated files are local-only documented; tests cover existing-file and force behavior.
 
