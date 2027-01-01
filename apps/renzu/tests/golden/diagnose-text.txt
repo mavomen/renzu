@@ -1,0 +1,11 @@
+Diagnosis for run db-latency-golden (scenario: db-latency)
+  hypotheses:
+  - [acceptable-error-rate] Acceptable error rate: 0.0% of requests failed (0/100) (confidence: high, kind: observation)
+      evidence:
+        * counts.total = 100
+        * counts.failed = 0
+        * error rate = 0.0%
+  - [acceptable-latency] Acceptable p95 latency: 222.0 ms within 500 ms threshold (confidence: high, kind: observation)
+      evidence:
+        * latency.p95_ms = 222.0
+        * threshold = 500 ms

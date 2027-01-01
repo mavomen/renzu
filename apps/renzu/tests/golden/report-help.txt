@@ -1,0 +1,27 @@
+Show a report for a run
+
+Usage: renzu report [OPTIONS] <COMMAND>
+
+Commands:
+  show   Show a report for a run
+  list   List saved experiment reports
+  prune  Prune saved experiment reports (destructive; requires --force)
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --config <PATH>
+          Path to the resolved config file.
+          
+          Overrides `RENZU_CONFIG_FILE` and `renzu.json` in the working directory.
+
+      --output <FORMAT>
+          Output format for machine-readable commands.
+          
+          `json` prints a versioned envelope; `text` prints human-readable output. Overrides any per-command `--json` flag when present. Accepted by `status`, `report`, `compare`, `diagnose`, `verify`, and `doctor`.
+
+          Possible values:
+          - text: Deterministic human-readable output
+          - json: Versioned JSON envelope
+
+  -h, --help
+          Print help (see a summary with '-h')

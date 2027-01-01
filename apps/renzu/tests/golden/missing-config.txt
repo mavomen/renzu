@@ -1,0 +1,2 @@
+config file not found: <DIR>/missing-renzu.json
+fix: pass --config <path>, set RENZU_CONFIG_FILE, or create renzu.json in the working directory

@@ -225,6 +225,12 @@ change the exit-code table or the doctor-specific config rendering path above.
   ADR, and the CLI tests in the same change.
 - `--json` is a per-command flag; the global `--output json|text` flag (A-19)
   is authoritative over `--json` and does not change the envelopes defined above.
+- Verbatim UX snapshots live in `apps/renzu/tests/golden/` and are checked by
+  `apps/renzu/tests/golden.rs` (`cargo test -p renzu --test golden`). They assert
+  help text, key errors, and report/list/compare/diagnose output, including exit
+  codes and stdout/stderr separation. Fixtures use fixed run IDs and timestamps;
+  only the per-test temp directory is normalized to `<DIR>`. Intended output
+  changes require updating the matching snapshot in the same change.
 
 ## Related
 
